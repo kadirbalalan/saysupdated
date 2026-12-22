@@ -266,3 +266,17 @@ def test_step_numbers_move_when_a_step_is_added():
     old, new = ([x for i, step in enumerate(s, 1) for x in (str(i), step)] for s in (steps, more))
     d = compare(Text(article=FILLER + old), Text(article=FILLER + new))
     assert d.new == ["Wait."] and not d.reworded
+
+
+def test_a_link_that_is_now_written_without_its_site():
+    d = compare(Text(links=["https://example.com/a", "https://example.com/b"]), Text(links=["/a/", "/c"]))
+    assert (d.links_new, d.links_gone) == ([], ["https://example.com/b"])
+
+
+def test_a_new_headline_replaces_the_old_one():
+    old, new = page_with_edges(), page_with_edges()
+    for page, title in ((old, "A guide to lamps"), (new, "What we learned from ninety nights of reading")):
+        page.article[0] = page.title = title
+        page.spots[title] = Spot(0, True, False)
+    d = compare(old, new)
+    assert d.reworded == [Pair(old.title, new.title)] and not d.gone and not d.new and d.verdict != SAME

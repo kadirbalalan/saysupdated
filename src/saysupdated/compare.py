@@ -148,6 +148,10 @@ def compare(old: Text, new: Text, year: int | None = None) -> Difference:
     result.gone = [s for s in gone if _is_rarer(s, after, before) and not _has_copy(s, new)]
     result.new = [s for s in added if _is_rarer(s, before, after) and not _has_copy(s, old)]
     result.reworded = [p for p in pairs if _is_rarer(p.old, after, before) or _is_rarer(p.new, before, after)]
+    if old.title in result.gone and new.title in result.new:  # a new headline replaces the old one, however different
+        result.reworded.insert(0, Pair(old.title, new.title))
+        result.gone.remove(old.title)
+        result.new.remove(new.title)
     known = {(p.old, p.new) for p in result.reworded}
     for label, was, now in _in_place(old, new):
         if (was, now) not in known:
@@ -176,9 +180,8 @@ def compare(old: Text, new: Text, year: int | None = None) -> Difference:
     result.new_share = words_in / max(1, sum(len(tokens(s)) for s in new.article))
     result.gone_share = words_out / max(1, sum(len(tokens(s)) for s in old.article))
 
-    links_before, links_after = ({_address(link): link for link in links} for links in (old.links, new.links))
-    result.links_new = [link for address, link in links_after.items() if address not in links_before]
-    result.links_gone = [link for address, link in links_before.items() if address not in links_after]
+    result.links_new = _links_only_in(new.links, old.links)
+    result.links_gone = _links_only_in(old.links, new.links)
     return result
 
 
@@ -209,7 +212,7 @@ def _set_the_edges_aside(old: Text, new: Text, result: Difference) -> None:
             spot = page.spots[piece]
             counts = not spot.linked if spot.heading else counts
             words += len(tokens(piece)) if counts and is_writing(piece, page) else 0
-        aside = [s for s in left if page.spots[s].at < first and not is_writing(s, page)]
+        aside = [s for s in left if page.spots[s].at < first and not is_writing(s, page) and s != page.title]
         aside += after if words < _NEW_PART else []
         for pair in [p for p in result.reworded if _key(p.old if page is old else p.new) in ends]:
             result.reworded.remove(pair)
@@ -330,9 +333,17 @@ def _is_number(piece: str) -> bool:
     return bool(re.fullmatch(r"\d{1,2}\.?", piece))
 
 
+def _links_only_in(links: list[str], others: list[str]) -> list[str]:
+    known = set(map(_address, others))
+    here = {_address(link): link for link in links if not link.startswith("/")}
+    # The same link may be written as example.com/a in one version and as /a in the other.
+    return [link for address, link in here.items()
+            if address not in known and f"/{address.partition('/')[2]}" not in known]
+
+
 def _address(link: str) -> str:
     """The address without what only counts visitors. "watch?v=" and "?id=" say which page it is."""
-    address, _, query = re.sub(r"^https?://(?:www\.)?", "", link).partition("#")[0].partition("?")
+    address, _, query = re.sub(r"^(?:https?:)?//(?:www\.)?", "", link).partition("#")[0].partition("?")
     kept = [p for p in query.split("&") if p and not re.match(r"utm_|[a-z]*clid=|ref=|source=|_ga|mc_", p, re.I)]
     return "?".join([address.rstrip("/"), *(["&".join(sorted(kept))] if kept else [])])
 

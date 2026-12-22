@@ -265,7 +265,7 @@ def _blocks(body: LexborNode, article: LexborNode) -> list[_Block]:
             address = el.attributes.get("href") or ""
             # A heading is often a link to itself. In a list, such links are the table of contents.
             in_link = in_link or not (in_heading and (address == "" or address.startswith("#")))
-            if address.startswith(("http://", "https://")):
+            if address.startswith(("http://", "https://", "/")):
                 links.append(address)
         # A heading, a table or several paragraphs inside a row mean that the table is there for the layout.
         row = tag == "tr" and not el.css_first("table, h1, h2, p + p")
