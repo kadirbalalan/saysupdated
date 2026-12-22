@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
+from .dates import _MONTH
+
 _UNSEEN = {"script", "style", "noscript", "template", "svg", "head", "iframe", "object", "select", "textarea", "dialog",
            "annotation", "annotation-xml", "audio", "video", "canvas"}
 # Everything else, custom elements included, stands in the line, as it does in a browser without a stylesheet.
@@ -15,6 +17,7 @@ _BLOCK = {"address", "article", "aside", "blockquote", "body", "caption", "cente
           "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
           "hgroup", "hr", "legend", "li", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre", "search",
           "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"}
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?\s*(?:;|$)",
                            re.I)
 _AROUND_ROLE = {"navigation", "contentinfo", "banner", "search", "complementary"}
@@ -28,6 +31,11 @@ _BOX = re.compile(r"(?:^|[\s_-])(?:related|recommended|newsletter|subscribe|sign
                   r"(?=$|[\s_-])", re.I)
 # Scripts that are written without spaces: Thai, Lao, Burmese, Khmer, Japanese, Chinese.
 UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_BYLINE = re.compile(r"(?:(?:written|posted|edited|(?:medically |fact[- ]|expert )?(?:reviewed|checked))\s*by|by|"
+                     r"author)\b:?\s*(?-i:[A-Z])[^.!?]{0,120}$", re.I)
+_READ_TIME = re.compile(r"\b\d+\s*[- ]?min(?:ute)?s?\.?\s+(?:read|reading)\b|\bread(?:ing)?\s+time\b", re.I)
+_BUTTON = re.compile(r"(?:^|[\s_-])(?:btn|button|cta)(?=$|[\s_-])", re.I)
+_PRICE = re.compile(r"[$€£¥₹]\s?\d|\d\s?[$€£¥₹]|\d\s(?:euros?|dollars?|pounds?|EUR|USD|GBP)\b")
 # These belong to an article even when they stand after its end.
 _PART = re.compile(r"(?:^|[\s_-])(?:footnotes?|endnotes?|references|sources|citations|corrections?|errata|faqs?|"
                    r"disclaimer|methodology)(?=$|[\s_-])", re.I)
@@ -35,8 +43,18 @@ _SENTENCE_END = re.compile(r"(?<=[。！？।])\s*(?=\S)|(?:(?<=[.!?])|(?<=[.!?
 _ABBREVIATION = re.compile(r"(?:\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co|U\.S)"
                            r"|^\d{1,2})\.$")
 # Invisible characters, and control characters that would reach the reader's terminal.
+_DAY = re.compile(r"(?:^|\s)\d{1,2}\.$")  # "am 3. März"
+_MONTH_NAME = re.compile(rf"(?:{_MONTH})\b", re.I)
 _INVISIBLE = re.compile("[\u00ad\u200b\u200c\u200d\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff"
                         "\x00-\x08\x0b\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
+@dataclass(frozen=True)
+class Spot:
+    """Where a piece stands, for telling the end of an article from what follows it."""
+    at: int
+    heading: bool
+    linked: bool
 
 
 @dataclass
@@ -46,14 +64,20 @@ class Text:
     doubt: list[str] = field(default_factory=list)    # in the middle of it, but it looks like a label or a teaser
     around: list[str] = field(default_factory=list)   # menus, boxes, footers
     links: list[str] = field(default_factory=list)    # where the links in the article go
-    lines: list[str] = field(default_factory=list)    # every block of the page as it stands
+    people: set[str] = field(default_factory=set)      # who wrote or checked it, by the page's own data
+    lines: list[str] = field(default_factory=list)    # every visible block of the page as it stands
+    hidden: list[str] = field(default_factory=list)   # what is switched off
+    spots: dict[str, Spot] = field(default_factory=dict)  # of the pieces in `article` and `doubt`
     first: list[str] = field(default_factory=list)    # the lines that are visible and not in a menu or box
 
     @property
     def words(self) -> int:
-        # Two characters of Chinese or Thai carry about as much as a word.
-        return sum(len(re.sub(f"[{UNSPACED}]", " ", s).split()) + len(re.findall(f"[{UNSPACED}]", s)) // 2
-                   for s in self.article)
+        return sum(map(count_words, self.article))
+
+
+def count_words(text: str) -> int:
+    """Two characters of Chinese or Thai carry about as much as a word."""
+    return len(re.sub(f"[{UNSPACED}]", " ", text).split()) + (len(re.findall(f"[{UNSPACED}]", text)) + 1) // 2
 
 
 def parse_html(html: str) -> LexborHTMLParser:
@@ -68,27 +92,38 @@ def read(tree: LexborHTMLParser) -> Text:
     result = Text(title=_title(tree))
     # Some sites keep whole other articles in the page, switched off. Set them aside before anything is measured.
     # An answer that opens on a click is switched off as well, so what it holds is not thrown away.
-    switched_off: list[tuple[set[int], str]] = []
+    result.people = _people(tree)
+    switched_off: list[tuple[set[int], bool, str]] = []
     for el in tree.body.css("[hidden], [style], [class]"):
         if _is_hidden(el):
-            text = _tidy(el.text(separator=" ")) if el.tag not in _UNSEEN else ""
+            text = _tidy(" ".join(_seen_text(el)))
             if text:
-                switched_off.append(({a.mem_id for a in _parents(el)}, text))
+                links = sum(len(_tidy(a.text())) for a in el.css("a, button"))
+                boxed = bool(_BOX.search(_names(el)) or el.css_first("form") or links > 0.6 * len(text))
+                switched_off.append(({a.mem_id for a in _parents(el)}, boxed, text))
             el.decompose()
     article = _find_article(tree.body)
-    for parents, text in switched_off:
-        result.lines.append(text)
-        (result.doubt if article.mem_id in parents else result.around).extend(sentences(text))
-    for block in _blocks(tree.body, article):
+    names = {el.mem_id for el in tree.body.css("[class], [id]") if _BOX.search(_names(el))}
+    for parents, boxed, text in switched_off:
+        result.hidden.append(text)
+        belongs = article.mem_id in parents and not boxed and names.isdisjoint(parents)
+        (result.doubt if belongs else result.around).extend(sentences(text))
+    for at, block in enumerate(_blocks(tree.body, article)):
         result.lines.append(block.text)
         if not block.around:
             result.first.append(block.text)
-        if block.around or not (block.inside or block.part):
+        pieces = [block.text] if block.row else sentences(block.text)
+        spot = Spot(at, block.tag in _HEADINGS, _is_link_list(block))
+        for piece in pieces:
+            result.spots.setdefault(piece, spot)
+        if block.around or not (block.inside or block.part) or _is_byline(block, result.people):
             result.around.append(block.text)
+        elif block.boxed:
+            result.doubt += pieces
         elif not block.inside or _is_link_list(block) or _is_label(block):
             result.doubt.append(block.text)
         else:
-            result.article += [block.text] if block.row else sentences(block.text)
+            result.article += pieces
             result.links += block.links
     return result
 
@@ -100,17 +135,43 @@ def _tidy(text: str) -> str:
 def sentences(text: str) -> list[str]:
     parts: list[str] = []
     for part in _SENTENCE_END.split(text):
-        if parts and _ABBREVIATION.search(parts[-1]):
+        if parts and (_ABBREVIATION.search(parts[-1][-12:]) or _DAY.search(parts[-1][-5:]) and _MONTH_NAME.match(part)):
             parts[-1] += " " + part
         else:
             parts.append(part)
     return [p.strip() for p in parts if p.strip()]
 
 
+def _is_byline(block: _Block, people: set[str]) -> bool:
+    if len(block.text.split()) > 16 or block.tag in ("h1", "h2"):
+        return False
+    return bool(_BYLINE.match(block.text) or _READ_TIME.search(block.text)) or any(
+        name in block.text for name in people) and not re.search(r"[.!?]$", block.text)
+
+
+def _people(tree: LexborHTMLParser) -> set[str]:
+    """The names of the writers and reviewers. The line with the name is a byline, and the box that starts with it comes
+    after the article."""
+    found = {el.attributes.get("content") or "" for el in tree.css("meta[name='author' i]")}
+    found |= {el.text() for el in tree.css("[rel~='author'], [itemprop='author'] [itemprop='name']")}
+    for script in tree.css("script[type*='ld+json' i]"):
+        for key in ("author", "editor", "reviewedBy"):
+            found |= set(re.findall(rf'"{key}"\s*:\s*\[?\s*\{{[^{{}}]*?"name"\s*:\s*"([^"]+)"', script.text()))
+    return {name for name in map(_tidy, found) if re.fullmatch(r"[^\W\d_][\w'’.-]*(?: [\w'’.-]+){1,3}", name)}
+
+
+def _seen_text(el: LexborNode) -> Iterator[str]:
+    for child in el.iter(include_text=True):
+        if child.tag == "-text":
+            yield child.text_content or ""
+        elif not child.tag.startswith("-") and child.tag not in _UNSEEN:
+            yield from _seen_text(child)
+
+
 def _is_label(block: _Block) -> bool:
     """"Sign in", "or", "Share": a word or two in a bare div is furniture. With a number it may be a price."""
-    return block.tag in ("div", "section", "article") and len(block.text.split()) <= 4 and not re.search(
-        r"[\d.!?:]", block.text)
+    return block.tag in ("div", "section", "article") and count_words(block.text) <= 4 and not re.search(
+        r"[\d.!?]", block.text)
 
 
 @dataclass
@@ -119,6 +180,7 @@ class _Block:
     inside: bool  # between the headline and the end of the element that holds the text
     around: bool  # a menu, a box, a footer
     part: bool    # notes, sources, corrections
+    boxed: bool   # a card, or a few words with a button
     row: bool
     tag: str
     linked: int
@@ -139,41 +201,64 @@ def _blocks(body: LexborNode, article: LexborNode) -> list[_Block]:
     linked = 0
     # The headline often stands above the element that holds the text, with the opening lines next to it.
     headline = next((h for h in body.css("h1") if h.text().strip()), None)
-    starts = {article.mem_id, headline.mem_id if headline and _comes_before(headline, article, body) else 0}
+    # What stands above it inside that element is a banner, unless it is a lot of writing.
+    starts = {article.mem_id}
+    if headline:
+        if _comes_before(headline, article, body):
+            starts.add(headline.mem_id)
+        elif article.mem_id in {a.mem_id for a in _parents(headline)} and _prose_before(headline, article) < 600:
+            starts = {headline.mem_id}
     inside = False
+    trunk = {article.mem_id} | {a.mem_id for a in _parents(article)}
+    boxes = _boxes(body)
 
-    def flush(inside: bool, around: bool, part: bool, tag: str, row: bool = False) -> None:
+    def flush(inside: bool, around: bool, part: bool, boxed: bool, tag: str, row: bool = False) -> None:
         nonlocal linked
-        text = _tidy("".join(buffer)).strip(" |" if row else None)
+        text = _tidy("".join(buffer))
+        text = re.sub(r"^\|\s*", "", text) if row else text
         if re.search(r"\w|[^\s\x21-\x7e\u2010-\u2027→←|·•]", text):
-            text = re.sub(r"(?:\s*\|\s*)+", " | ", text) if row else text
-            out.append(_Block(text, inside, around, part, row, tag, linked, links[:]))
+            # An empty cell stays, or a tick could change its column unseen. Empty ones at the end say nothing.
+            text = re.sub(r"(?:\s*\|)+\s*$", "", re.sub(r"\s*\|", " |", re.sub(r"\|\s*", "| ", text))) if row else text
+            out.append(_Block(text, inside, around, part, boxed, row, tag, linked, links[:]))
         buffer.clear()
         links.clear()
         linked = 0
 
-    def walk(el: LexborNode, around: bool, part: bool, in_link: bool, in_row: bool, in_heading: bool) -> None:
+    def walk(el: LexborNode, around: bool, part: bool, boxed: bool, in_link: bool, in_row: bool,
+             in_heading: bool) -> None:
         nonlocal linked, inside
         tag = el.tag
         if tag == "-text":
             text = el.text_content or ""
-            if buffer and text[:1].isdigit() and buffer[-1][-1:].isdigit():
+            last = buffer[-1][-1:] if buffer else ""
+            if last.isdigit() and text[:1].isdigit() or last.islower() and text[:1].isupper():
                 buffer.append(" ")  # "2026" and "13 min read" in two spans, which the stylesheet keeps apart
             buffer.append(text)
             linked += len(text.strip()) if in_link else 0
             return
         if tag.startswith("-") or tag in _UNSEEN:
             return
+        if tag == "pre":
+            flush(inside, around, part, boxed, el.parent.tag)
+            for line in "".join(_seen_text(el)).splitlines():
+                buffer.append(line)
+                flush(inside, around, part, boxed, tag)
+            return
+        if in_row and (name := el.attributes.get("alt") or el.attributes.get("aria-label")) and not el.text().strip():
+            buffer.append(f" {name} ")  # a tick that is a picture
+            return
         if tag == "br":
             buffer.append(" ")
             return
         inline = tag not in _BLOCK or (in_row and tag != "table")
         if not inline:
-            flush(inside, around, part, el.parent.tag)  # what came before this block belongs to its parent
+            flush(inside, around, part, boxed, el.parent.tag)  # what came before this block belongs to its parent
         around = around or _is_around(el)
         if el.mem_id in starts:
             inside, around = True, False
         part = part or bool(_PART.search(_names(el)))
+        boxed = boxed or el.mem_id in boxes or (
+            tag == "article" and el.mem_id not in trunk and not el.css_first("h1") and _prose(el) < 600)
         if in_row and tag in _BLOCK:
             buffer.append(" | " if tag in ("td", "th") else " ")
         if tag in ("a", "button"):
@@ -185,19 +270,54 @@ def _blocks(body: LexborNode, article: LexborNode) -> list[_Block]:
         # A heading, a table or several paragraphs inside a row mean that the table is there for the layout.
         row = tag == "tr" and not el.css_first("table, h1, h2, p + p")
         if tag == "sup":
+            mark = _tidy(el.text())
+            before = "".join(buffer[-3:]).rstrip()
+            if re.fullmatch(r"\[?\d{1,3}\]?|[*†‡]", mark) and (
+                    el.css_first("a") or el.parent.tag == "a" or before[-1:] in (".", ",", ";", "!", "?", ")")):
+                return  # the mark of a footnote: its number moves when another note is added
+            if re.fullmatch(r"\d\d", mark) and re.search(r"[$€£]\s?\d+$", before):
+                buffer.append(f".{mark}")  # $19 and a small 99
+                return
             buffer.append(" ")
-        in_heading = in_heading or tag in ("h1", "h2", "h3", "h4", "h5", "h6")
+        if tag in ("s", "strike", "del"):
+            buffer.append(" ~")
+        in_heading = in_heading or tag in _HEADINGS
         for child in el.iter(include_text=True):
-            walk(child, around, part, in_link, in_row or row, in_heading)
+            walk(child, around, part, boxed, in_link, in_row or row, in_heading)
         if tag == "sup":
             buffer.append(" ")
+        if tag in ("s", "strike", "del"):
+            buffer.append("~ ")
         if not inline:
-            flush(inside, around, part, tag, row)
+            flush(inside, around, part, boxed, tag, row)
         if el.mem_id == article.mem_id:
             inside = False
 
-    walk(body, False, False, False, False, False)
+    walk(body, False, False, False, False, False, False)
     return out
+
+
+def _boxes(body: LexborNode) -> set[int]:
+    """Small boxes with a button: "Try it for free", a form, a demo. Not if there is a price, that may be a product."""
+    found = set()
+    for button in body.css("button, input[type='submit' i], input[type='email' i], [role='button' i], a[class]"):
+        if button.tag == "a" and not _BUTTON.search(button.attributes.get("class") or ""):
+            continue
+        box = None
+        for el in _parents(button):
+            if el.tag not in _BLOCK or el.tag in ("body", "td", "th", "tr", "table", "li", "details", "summary"):
+                break
+            words: list[str] = []
+            for text in _seen_text(el):
+                words += text.split()
+                if len(words) > 60:
+                    break
+            if len(words) > 60 or _PRICE.search(" ".join(words)) or el.css_first("h1, table, details, pre"):
+                break
+            box = el
+        if box is not None:
+            found.add(box.mem_id)
+    return found
 
 
 def _is_hidden(el: LexborNode) -> bool:
@@ -216,9 +336,12 @@ def _is_around(el: LexborNode) -> bool:
     if el.tag == "footer":
         return not any(a.tag == "article" for a in _parents(el))
     names = _names(el)
+    box = _BOX.search(names)
+    if box and box[0].strip(" _-").lower() in ("toc", "table-of-contents") and _prose(el):
+        box = None  # an editor called "toc-richtext" is no table of contents
     role = (el.attributes.get("role") or "").lower()
     # Some sites wrap the whole page in a form or give it a class like "share", so a lot of writing overrules the name.
-    return (el.tag == "form" or role in _AROUND_ROLE or bool(_BOX.search(names))) and _prose(el) < 1500
+    return (el.tag == "form" or role in _AROUND_ROLE or box) and _prose(el) < 1500
 
 
 def _names(el: LexborNode) -> str:
@@ -246,6 +369,15 @@ def _find_article(body: LexborNode) -> LexborNode:
             break
         here = child
     return here
+
+
+def _prose_before(headline: LexborNode, article: LexborNode) -> int:
+    total = 0
+    for el in article.css("h1, p"):
+        if el.mem_id == headline.mem_id:
+            break
+        total += len(t) if el.tag == "p" and len(t := el.text().strip()) > 80 else 0
+    return total
 
 
 def _comes_before(first: LexborNode, second: LexborNode, body: LexborNode) -> bool:

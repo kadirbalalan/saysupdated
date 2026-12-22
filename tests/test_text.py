@@ -1,3 +1,5 @@
+import time
+
 from saysupdated.text import parse_html, read, sentences
 
 LONG = "This paragraph is long enough to count as writing, because it goes on for more than eighty characters. "
@@ -148,3 +150,73 @@ def test_words_in_japanese_are_counted():
 def test_two_numbers_in_two_spans():
     text = article(f"<p>{LONG}</p><p><span>Updated: May 3, 2026</span><span>13 min</span></p>")
     assert text[1] == "Updated: May 3, 2026 13 min"
+
+
+def test_code_is_read_line_by_line():
+    assert article(f"<p>{LONG}</p><pre>a = 1\n\n<b>b</b> = 2; c = 3\n</pre>")[1:] == ["a = 1", "b = 2; c = 3"]
+
+
+def test_the_columns_of_a_table():
+    rows = "<tr><td>Arlo</td><td></td><td>✓</td></tr><tr><td>Bela</td><td>✓</td><td></td></tr>"
+    icons = '<tr><td>Cora</td><td><i aria-label="yes"></i></td><td><img alt="no" src="x"></td></tr>'
+    assert article(f"<p>{LONG}</p><table>{rows}{icons}</table>")[1:] == ["Arlo | | ✓", "Bela | ✓", "Cora | yes | no"]
+
+
+def test_marks_above_the_line():
+    html = ("<p>Bulbs last.<sup>2</sup> It is 10<sup>2</sup> watts<sup><a href='#n'>[3]</a></sup> "
+            "for $19<sup>99</sup></p>")
+    assert article(f"<p>{LONG}</p>{html}")[1:] == ["Bulbs last.", "It is 10 2 watts for $19.99"]
+
+
+def test_struck_out_text_is_not_plain_text():
+    assert article(f"<p>{LONG}</p><p>It is <s>safe</s> cheap.</p>")[1] == "It is ~safe~ cheap."
+
+
+def test_chinese_sentences_are_no_labels():
+    assert len(article("<h1>台灯指南</h1>" + "<div>这盏台灯的亮度很高，适合在书房里长时间阅读使用。</div>" * 3)) == 4
+
+
+def test_a_box_with_a_button_unless_it_has_a_price():
+    page = """<h1>Title</h1><p>{0}</p>
+      <div><h3>{1}</h3><p>Join more than 500 teams today.</p><a class="btn" href="/x">Go</a></div><p>{0}</p>"""
+    assert "Try it now for free" in read(parse_html(page.format(LONG, "Try it now for free"))).doubt
+    assert "Arlo 3 for 79 euros" in read(parse_html(page.format(LONG, "Arlo 3 for 79 euros"))).article
+
+
+def test_cards_for_other_articles():
+    card = "<article><h3>Another lamp story</h3><p>It has a short teaser under it.</p></article>"
+    page = read(parse_html(f"<main><h1>Title</h1><p>{LONG * 3}</p>{card}</main>"))
+    assert page.article == ["Title"] + [LONG.strip()] * 3 and "Another lamp story" in page.doubt
+
+
+def test_bylines_and_the_names_of_the_writers():
+    head = '<script type="application/ld+json">{"author": {"@type": "Person", "name": "Ada Kane"}}</script>'
+    lines = "<p>Written by: Bo Lee</p><p>Ada Kane | Editor</p><p>Travel · 11 min read</p><p>Ada Kane tested it.</p>"
+    page = read(parse_html(f"{head}<h1>Title</h1>{lines}<p>{LONG}</p>"))
+    assert page.people == {"Ada Kane"} and page.article == ["Title", "Ada Kane tested it.", LONG.strip()]
+
+
+def test_what_stands_above_the_headline_is_a_banner():
+    page = read(parse_html(f"<body><p>Save 20% on our yearly plan today.</p><h1>Title</h1><p>{LONG}</p></body>"))
+    assert page.article == ["Title", LONG.strip()]
+
+
+def test_a_box_name_on_a_short_and_on_a_long_text():
+    html = "<main><h1>Title</h1><p>{0}</p><div class='popular'>{1}</div></main>"
+    assert len(article(html.format(LONG * 40, f"<p>{LONG}</p>"))) == 41
+    assert len(article(html.format(LONG * 40, f"<p>{LONG}</p>" * 20))) == 61
+
+
+def test_the_title_is_the_headline():
+    assert read(parse_html("<title>Lamps | Shop</title><h1>A guide to lamps</h1>")).title == "A guide to lamps"
+
+
+def test_a_page_full_of_initials():
+    start = time.monotonic()
+    sentences("A. " * 50_000)
+    assert time.monotonic() - start < 5
+
+
+def test_an_article_in_parts_that_are_articles_themselves():
+    parts = "".join(f"<article><h2>Update {i}</h2><p>{LONG * 9}</p></article>" for i in range(3))
+    assert "Update 2" in article(f"<main><h1>Title</h1><p>{LONG * 9}</p>{parts}</main>")

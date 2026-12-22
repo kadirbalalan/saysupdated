@@ -158,10 +158,18 @@ def _unpack(body: bytes) -> bytes:
 
 def decode(body: bytes, charset: str | None = None) -> str:
     declared = re.search(rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?([\w-]+)", body[:4096], re.I)
-    for name in (charset, declared and declared[1].decode("ascii", "replace"), "utf-8"):
+    names = [n.lower() for n in (charset, declared and declared[1].decode("ascii", "replace"), "utf-8") if n]
+    # Browsers read these as their larger relatives, because that is what the pages mean.
+    names = [{"iso-8859-1": "cp1252", "latin-1": "cp1252", "us-ascii": "cp1252", "gb2312": "gb18030", "gbk": "gb18030",
+              "shift_jis": "cp932", "euc-kr": "cp949"}.get(n, n) for n in names]
+    readings = []
+    for name in dict.fromkeys(names):
         try:
-            if name:
-                return body.decode(name)
+            return body.decode(name)
+        except UnicodeDecodeError:
+            readings.append(body.decode(name, "replace"))
         except (LookupError, UnicodeError):
             continue
-    return body.decode("cp1252", "replace")
+    # One bad byte does not make it another alphabet.
+    best = min(readings, key=lambda text: text.count("\ufffd"))
+    return best if best.count("\ufffd") <= len(best) / 200 else body.decode("cp1252", "replace")

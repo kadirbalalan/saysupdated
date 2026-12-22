@@ -41,7 +41,7 @@ class Archive:
         found = self.pages[copy.day.isoformat()]
         if isinstance(found, Exception):
             raise found
-        return found, copy
+        return found if isinstance(found, tuple) else (found, copy)
 
 
 def check(live, pages, since=None, **more):
@@ -216,3 +216,50 @@ def test_a_date_in_the_future_and_whose_it_is():
 
 def test_a_page_without_a_bottom():
     assert "nested" in check_files("<div>" * 5000 + BODY, BODY).cannot_tell
+
+
+def test_an_edit_that_had_its_own_date_is_no_excuse():
+    """Rewritten and dated 1 November. On 1 December only the date moved."""
+    pages = {"2026-10-01": page("2026-03-01"), "2026-11-20": page("2026-11-01", OTHER)}
+    r = check(page("2026-12-01", OTHER), pages)
+    assert r.verdict == SAME and r.earlier is None and "could not be ruled out" in r.notes[-1]
+
+
+def test_a_rewrite_of_today_is_not_a_date_that_moves_by_itself():
+    r = check(page("2026-12-22", OTHER), {"2026-03-01": page("2026-03-01")})
+    assert r.verdict == CHANGED and not r.notes
+
+
+def test_two_weeks_are_not_a_date_that_moves_by_itself():
+    r = check(page("2026-12-01"), {"2026-11-20": page("2026-11-20")})
+    assert not any("by itself" in n for n in r.notes)
+
+
+def test_the_front_page_is_not_the_article():
+    pages = {"2026-11-20": page("2026-03-01")}
+    assert "front page" in check(page("2026-12-01"), pages, address="https://example.com/").cannot_tell
+    head = '<link rel="canonical" href="https://example.com/">'
+    assert check(page("2026-12-01", head=head), pages).verdict == SAME
+
+
+def test_one_copy_that_does_not_arrive_and_two():
+    good, bad = page("2026-03-01"), FetchError("only a part of the page arrived")
+    assert check(page("2026-12-01"), {"2026-10-20": good, "2026-11-20": bad}).verdict == SAME
+    assert "only a part" in check(page("2026-12-01"), {"2026-10-20": bad, "2026-11-20": bad}).cannot_tell
+
+
+def test_since_looks_at_the_copy_that_really_came():
+    sent = (page("2026-03-01"), Copy("20261210000000", URL))
+    r = check(page("2026-12-01"), {"2026-05-01": page("2026-03-01"), "2026-05-20": sent}, since=date(2026, 6, 1))
+    assert r.before.copy.day == date(2026, 5, 1)
+
+
+def test_a_date_in_the_future_does_not_open_the_future():
+    asked = []
+
+    class Asked(Archive):
+        def copies(self, url, first):
+            asked.append(first)
+            return super().copies(url, first)
+    check_url(URL, Asked(page("2040-01-01"), {"2026-11-20": page("2026-03-01")}), None, TODAY)
+    assert asked[0].year == 2024

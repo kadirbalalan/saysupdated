@@ -129,3 +129,21 @@ def test_addresses_in_other_letters(given, plain):
 def test_addresses_that_are_none(address):
     with pytest.raises(FetchError, match="not a valid address"):
         Web().live(address)
+
+
+def test_a_pause_between_two_questions_to_the_archive(server, monkeypatch):
+    slept = []
+    monkeypatch.setattr(web.time, "sleep", slept.append)
+    asker = Web()
+    for _ in range(2):
+        asker.copy(Copy("20261120120000", "https://example.com/a"))
+    assert 1 < slept[-1] <= 1.5
+
+
+@pytest.mark.parametrize("body, charset, text", [
+    ("<p>für Büros</p>".encode() + b"\xff", "utf-8", "<p>für Büros</p>\ufffd"),
+    (b"\x93a\x94 \x80", "iso-8859-1", "“a” €"),
+    ("朱镕基".encode("gbk"), "gb2312", "朱镕基"),
+])
+def test_what_browsers_forgive(body, charset, text):
+    assert decode(body.ljust(300), charset).strip() == text

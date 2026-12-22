@@ -14,8 +14,11 @@ def found(html):
 @pytest.mark.parametrize("text, day", [
     ("2026-11-30T08:00:00+01:00", (2026, 11, 30)), ("2026/11/3", (2026, 11, 3)), ("November 30, 2026", (2026, 11, 30)),
     ("Nov. 3rd, 2026", (2026, 11, 3)), ("Sept 9, 2026", (2026, 9, 9)), ("30 November 2026", (2026, 11, 30)),
-    ("3rd of March 2026", (2026, 3, 3)), ("30.11.2026", (2026, 11, 30)), ("11/30/2026", (2026, 11, 30)),
-    ("30/11/2026", (2026, 11, 30)), ("4/4/2026", (2026, 4, 4)),
+    ("3rd of March 2026", (2026, 3, 3)),
+    ("3-Mar-2026", (2026, 3, 3)), ("30.11.2026", (2026, 11, 30)), ("11/30/2026", (2026, 11, 30)),
+    ("30/11/2026", (2026, 11, 30)), ("4/4/2026", (2026, 4, 4)), ("3. März 2026", (2026, 3, 3)),
+    ("1er mars 2026", (2026, 3, 1)), ("3 de marzo de 2026", (2026, 3, 3)), ("3 марта 2026", (2026, 3, 3)),
+    ("2026年3月4日", (2026, 3, 4)),
 ])
 def test_dates_that_name_a_day(text, day):
     assert parse(text) == (date(*day), True)
@@ -33,7 +36,8 @@ def test_no_guessing(text):
 @pytest.mark.parametrize("line", [
     "Updated November 30, 2026", "Last updated: 30 November 2026", "By Ada Byron | Updated on Nov 30, 2026 | 7 min",
     "Last Updated by Ada Byron on November 30, 2026", "November 30, 2026 (updated)",
-    "Last modified Monday, November 30, 2026",
+    "Last modified Monday, November 30, 2026", "Zuletzt aktualisiert am 30. November 2026",
+    "This article was last updated on November 30, 2026.", "Mis à jour le 30 novembre 2026", "Обновлено 30 ноября 2026",
 ])
 def test_dates_on_the_page(line):
     assert found(f"<p>{line}</p>") == [(ON_PAGE, "2026-11-30")]
@@ -41,6 +45,7 @@ def test_dates_on_the_page(line):
 
 @pytest.mark.parametrize("line", [
     "Published November 30, 2026", "Medically reviewed on November 30, 2026",
+    "The federal dataset was last updated on November 30, 2026 by its owner.",
     "They updated the building twice, and on November 30, 2026 it finally opened.",
 ])
 def test_dates_that_claim_no_update(line):

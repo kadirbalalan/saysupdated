@@ -4,7 +4,7 @@ import time
 import pytest
 
 from saysupdated.compare import CHANGED, PERHAPS, SAME, SMALL, Pair, compare
-from saysupdated.text import Text, sentences
+from saysupdated.text import Spot, Text, sentences
 
 FILLER = [f"Sentence number {word} of the article stays exactly as it was." for word in
           "one two three four five six seven eight nine ten eleven twelve".split()]
@@ -27,6 +27,14 @@ def test_the_same_text_in_other_clothes_is_no_change():
     ("By Ada Kane on May 2, 2024", "By Ada Kane on June 3, 2026"),
     ("This guide was last updated on May 2, 2024 by our team.",
      "This guide was last updated on June 3, 2026 by our team."),
+    ("Updated November 3, 2025 4:15 PM EST", "Updated December 1, 2026 10:32 AM EST"),
+    ("Model years 2025-2026 are covered here.", "Model years 2026-2027 are covered here."),
+    ("Updated 11/3/25", "Updated 12/1/26"), ("Updated Nov 3", "Updated Dec 1"),
+    ("Last updated Monday, November 3, 2025", "Last updated Tuesday, December 1, 2026"),
+    ("Zuletzt aktualisiert am 3. März 2025", "Zuletzt aktualisiert am 1. Dezember 2026"),
+    ("Обновлено 3 марта 2025 г.", "Обновлено 1 декабря 2026 г."),
+    ("2025年最好的台灯是哪一款？", "2026年最好的台灯是哪一款？"),
+    ("In 2025 people bought more lamps.", "In 2026 people bought more lamps."),
     ("As of May 2024 it is in stock.", "As of June 2026 it is in stock."),
 ])
 def test_dates_and_years_are_listed_and_not_counted(old, new):
@@ -41,6 +49,9 @@ def test_a_date_line_that_appears_is_not_a_change():
 @pytest.mark.parametrize("old, new", [
     ("Arlo 3 | 64 euros | can be replaced", "Arlo 3 | 79 euros | can be replaced"),
     ("It weighs 3.5 kilos in total.", "It weighs 35 kilos in total."),
+    ("It freezes at −5 °C on many days.", "It freezes at 5 °C on many days."),
+    ("Security support ends in October 2026 for everyone.", "Security support ends in October 2030 for everyone."),
+    ("The company was founded in 2015 by two brothers.", "The company was founded in 2019 by two brothers."),
     ("It freezes at -5 °C on most days.", "It freezes at 5 °C on most days."),
     ("You save 20% on every order here.", "You save 20€ on every order here."),
     ("The deposit is refundable after May.", "The deposit is not refundable after May."),
@@ -57,6 +68,13 @@ def test_a_date_line_that_appears_is_not_a_change():
     ("The battery was recalled 2 years ago.", "The battery was recalled 9 years ago."),
     ("This model was reviewed by an engineer.", "This model was modified by an engineer."),
     ("Applications close: 31 March 2027", "Applications close: 31 January 2027"),
+    ("if (!user.isAdmin) deny();", "if (user.isAdmin) deny();"),
+    ("Store the vaccine at –20 °C at all times.", "Store the vaccine at 20 °C at all times."),
+    ("保存温度は－20℃です。", "保存温度は20℃です。"),
+    ("The plant delivers 5 MW in summer.", "The plant delivers 5 mW in summer."),
+    ("Man sollte es in Maßen trinken.", "Man sollte es in Massen trinken."),
+    ("The offer is valid until 3 March 2026.", "The offer is valid until 3 March 2027."),
+    ("Support ends on March 3, 2028.", "Support ends on June 30, 2026."),
     ("The spare part is now here.", "The spare part is nowhere."),
     ("Keep it between 5–10 °C at night.", "Keep it between 5 and -10 °C at night."),
     ("Take .5 grams with a glass of water.", "Take 5 grams with a glass of water."),
@@ -123,13 +141,21 @@ def test_changes_around_the_article_are_counted_apart():
 
 
 @pytest.mark.parametrize("old, new", [
-    (["Arlo | ✓"], ["Arlo | ✗"]),
-    (["Model 1 | 20 euros"], ["Model | 120 euros"]),
-    (["Support ends on March 3, 2028."], ["Support ends on June 30, 2026."]),
+    ("Arlo | ✓", "Arlo | ✗"), ("Arlo | ✓ |", "Arlo | | ✓"), ("Arlo | • | –", "Arlo | – | –"),
+    ("Model 1 | 20 euros", "Model | 120 euros"), ("Arlo OS | March 3, 2027", "Arlo OS | March 3, 2026"),
+    ("Yes, it is.", "No, it is not."), ("Buy it.", "Avoid it."),
 ])
 def test_a_changed_fact_with_little_around_it(old, new):
+    """Even as the very last piece, where otherwise only boxes and teasers stand."""
+    d = compare(Text(article=[*FILLER, old]), Text(article=[*FILLER, new]))
+    assert d.verdict == SMALL and d.reworded == [Pair(old, new)]
+
+
+def test_answers_that_trade_places():
+    old, new = ([x for q, a in zip("ABCD", answers, strict=True) for x in (f"Lamp {q} waterproof?", a)]
+                for answers in (("Yes", "No", "Yes", "No"), ("No", "Yes", "No", "Yes")))
     d = compare(Text(article=FILLER + old), Text(article=FILLER + new))
-    assert d.verdict == SMALL and d.new == new and d.gone == old
+    assert len(d.reworded) == 4 and d.reworded[0] == Pair("Lamp A waterproof? | Yes", "Lamp A waterproof? | No")
 
 
 def test_a_score_and_a_step_number():
@@ -181,3 +207,62 @@ def test_a_long_table_does_not_take_minutes():
     start = time.monotonic()
     assert len(compare(Text(article=old), Text(article=new)).reworded) > 1000
     assert time.monotonic() - start < 10
+
+
+def test_a_year_that_moves_on_depends_on_the_age_of_the_page():
+    old, new = (Text(article=[*FILLER, f"The best lamps of {y} are here."]) for y in (2021, 2022))
+    assert compare(old, new, 2022).verdict == SAME and compare(old, new, 2025).verdict == SMALL
+    assert compare(new, old, 2022).verdict == SMALL
+
+
+def test_other_punctuation_is_shown_and_not_counted():
+    d = diff("She owes them (500) euros. It is “fine” – really.", 'She owes them 500 euros. It is "fine" - really.')
+    assert (d.verdict, d.marks) == (SAME, [Pair("She owes them (500) euros.", "She owes them 500 euros.")])
+
+
+def page_with_edges(*after, heading=(), linked=()):
+    pieces = ["A guide to lamps", *FILLER, *after]
+    spots = {p: Spot(i, p in heading or i == 0, p in linked) for i, p in enumerate(pieces)}
+    return Text(article=pieces, spots=spots)
+
+
+BIO = "Ada Kane has written about lamps for more than ten years and lives by the sea."
+
+
+def test_what_is_new_after_the_last_common_sentence_is_no_proof():
+    d = compare(page_with_edges(), page_with_edges("About the author", BIO, heading=["About the author"]))
+    assert d.verdict == PERHAPS and d.doubt == [Pair("", BIO)] and d.around == [Pair("", "About the author")]
+
+
+def test_a_new_part_at_the_end_is_a_change():
+    part = [f"Question {w} is one that many readers have asked us since the spring." for w in "abcdefghijklmn"]
+    assert compare(page_with_edges(), page_with_edges("Questions", *part, heading=["Questions"])).verdict == CHANGED
+    teasers = page_with_edges("Questions", *part, heading=["Questions"], linked=["Questions"])
+    assert compare(page_with_edges(), teasers).verdict == PERHAPS
+
+
+def test_the_box_about_the_writer_does_not_move_the_end():
+    old, new = page_with_edges(BIO), page_with_edges("Try our new lamp planner for free with your whole team.", BIO)
+    assert compare(old, new).verdict == CHANGED
+    for page in (old, new):
+        page.people = {"Ada Kane"}
+    assert compare(old, new).verdict == PERHAPS
+
+
+def test_text_that_is_still_there_but_switched_off():
+    warning = "Never leave the lamp on overnight, it can start a fire."
+    d = compare(Text(article=[*FILLER, warning]), Text(article=FILLER, lines=FILLER, hidden=[warning]))
+    assert (d.verdict, d.doubt) == (PERHAPS, [Pair(warning, "")])
+
+
+def test_a_long_sentence_that_is_there_twice():
+    twice = "The same answer stands here once for phones and once for desks."
+    assert compare(Text(article=[*FILLER, twice]), Text(article=[*FILLER, twice, "New.", twice])).new == ["New."]
+
+
+def test_step_numbers_move_when_a_step_is_added():
+    steps = ["Unplug it.", "Open the case.", "Take the bulb out.", "Close the case."]
+    more = [steps[0], "Wait.", *steps[1:]]
+    old, new = ([x for i, step in enumerate(s, 1) for x in (str(i), step)] for s in (steps, more))
+    d = compare(Text(article=FILLER + old), Text(article=FILLER + new))
+    assert d.new == ["Wait."] and not d.reworded

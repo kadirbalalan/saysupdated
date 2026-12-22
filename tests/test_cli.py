@@ -114,3 +114,20 @@ def test_a_terminal_without_unicode():
 def test_the_terminal_is_not_steered_by_a_link_or_a_reason(capsys, archive):
     archive(FetchError("\x1b[2Jgone\x9b"), {})
     assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", run(capsys, URL)[1])
+
+
+def test_a_reader_that_stops_reading():
+    done = subprocess.run(f"{sys.executable} -m saysupdated --demo | true", shell=True, capture_output=True)
+    assert done.stderr == b""
+
+
+def test_an_edit_before_the_date_is_told_with_its_link(capsys, archive):
+    longer = page("2026-03-01", BODY + " This is one more.")
+    archive(page("2026-11-15"), {"2026-10-01": longer, "2026-11-12": page("2026-03-01")})
+    out = run(capsys, URL)[1]
+    assert "of the old ones went" in out.replace("\n", " ") and "web/20261001120000/" in out
+
+
+def test_an_address_with_another_address_in_it(capsys, archive):
+    archive(page("2026-12-01"), {})
+    assert run(capsys, "example.com/?u=http://x.org")[0] == 3

@@ -16,17 +16,32 @@ META = "meta tag"
 _MONTHS = {m: i for i, m in enumerate(
     "january february march april may june july august september october november december".split(), 1)}
 _MONTHS |= {m[:3]: i for m, i in _MONTHS.items()} | {"sept": 9}
+for _names in (
+        "januar februar märz april mai juni juli august september oktober november dezember",
+        "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+        "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+        "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+        "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro",
+        "januari februari maart april mei juni juli augustus september oktober november december",
+        "января февраля марта апреля мая июня июля августа сентября октября ноября декабря"):
+    _MONTHS |= {m: i for i, m in enumerate(_names.split(), 1)}
 _MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _DATE = re.compile(rf"""
     (?P<iso>\b(?:19|20)\d\d[-/.]\d{{1,2}}[-/.]\d{{1,2}})
   | \b(?P<m1>{_MONTH})\b\.?\s+(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y1>(?:19|20)\d\d)\b
-  | \b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\.?\s+(?:of\s+)?(?P<m2>{_MONTH})\b\.?,?\s+(?P<y2>(?:19|20)\d\d)\b
+  | \b(?P<d2>\d{{1,2}})(?:st|nd|rd|th|er)?\.?[\s-]+(?:(?:of|de)\s+)?(?P<m2>{_MONTH})\b\.?,?[\s-]+(?:de\s+)?
+      (?P<y2>(?:19|20)\d\d)\b
   | \b(?P<n1>\d{{1,2}})(?P<sep>[./])(?P<n2>\d{{1,2}})(?P=sep)(?P<y3>(?:19|20)\d\d)\b
-  | \b(?P<m4>{_MONTH})\b\.?,?\s+(?P<y4>(?:19|20)\d\d)\b
+  | \b(?P<m4>{_MONTH})\b\.?,?\s+(?:de\s+)?(?P<y4>(?:19|20)\d\d)\b
+  | (?P<y5>(?:19|20)\d\d)\s?年\s?(?P<m5>\d{{1,2}})\s?月\s?(?P<d5>\d{{1,2}})\s?日
 """, re.I | re.X)
 # "Reviewed" is left out on purpose: somebody read the page again, which does not claim that it changed.
-_LABEL = re.compile(r"\b(?:(?:last\s+)?(?:updated|modified|revised|edited)|last\s+update)\b", re.I)
-_BETWEEN = re.compile(r"[\s:,|·•–—-]*(?:on|at|in|by [^|]{0,25})?[\s:,|·•–—-]*(?:\w+day,?\s+)?", re.I)
+_LABEL = re.compile(r"\b(?:(?:last\s+)?(?:updated|modified|revised|edited)|last\s+update|(?:zuletzt\s+)?aktualisiert|"
+                    r"stand|mise?\s+à\s+jour|actualizado|aggiornato|atualizado|bijgewerkt|обновлено)\b|更新", re.I)
+# "The dataset was last updated on ..." is about something else. "This article was last updated on ..." is not.
+_ABOUT_THE_PAGE = re.compile(r"\b(?:article|page|post|guide|story|content|document|review|tutorial|list|entry|artikel|"
+                             r"seite|beitrag|página|artículo|pagina|articolo|artigo)\b", re.I)
+_BETWEEN = re.compile(r"[\s:,|·•–—-]*(?:on|at|in|am|le|el|il|em|op|by [^|]{0,25})?[\s:,|·•–—-]*(?:\w+day,?\s+)?", re.I)
 _ARTICLE = re.compile(r"(?:Article|Posting|Report|HowTo|Recipe|Guide)$")
 _PAGE = re.compile(r"(?:Page|CreativeWork|Product)$")
 
@@ -59,6 +74,8 @@ def _to_date(m: re.Match) -> tuple[date, bool] | None:
             return date(int(m["y1"]), _MONTHS[m["m1"].lower()], int(m["d1"])), True
         if m["m2"]:
             return date(int(m["y2"]), _MONTHS[m["m2"].lower()], int(m["d2"])), True
+        if m["y5"]:
+            return date(int(m["y5"]), int(m["m5"]), int(m["d5"])), True
         if m["y4"]:
             return date(int(m["y4"]), _MONTHS[m["m4"].lower()], 1), False
         first, second, year = int(m["n1"]), int(m["n2"]), int(m["y3"])
@@ -96,6 +113,9 @@ def _on_page(lines: list[str]) -> Claim | None:
             elif (m := _DATE.search(before)) and re.fullmatch(r"[\s(:,|·•–—-]*", before[m.end():]):
                 text = before[m.start():] + label.group()
             else:
+                continue
+            start = re.split(r"[.!?|]\s", line[:label.start()])[-1]
+            if len(re.findall(r"\b[^\W\d_A-Z][^\W\d_]*", start)) > 2 and not _ABOUT_THE_PAGE.search(start):
                 continue
             day = _to_date(m)
             if day:

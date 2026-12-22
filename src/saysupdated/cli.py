@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import textwrap
@@ -31,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
         _progress("")
         print("stopped", file=sys.stderr)
         return 130
+    except BrokenPipeError:  # "| head" has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 def _main(argv: list[str] | None) -> int:
@@ -51,7 +55,7 @@ def _main(argv: list[str] | None) -> int:
         parser.error("give one address, or --files, or --demo")
 
     if args.url:
-        url = args.url if "://" in args.url else f"https://{args.url}"
+        url = args.url if re.match(r"[a-z][a-z0-9+.-]*://", args.url, re.I) else f"https://{args.url}"
         if not url.lower().startswith(("http://", "https://")):
             parser.error("the address has to start with http:// or https://")
         report = check_url(url, Web(say=_progress), args.since)
@@ -65,7 +69,7 @@ def _main(argv: list[str] | None) -> int:
             parser.error(f"cannot read {error.filename}: {error.strerror}")
     text = (json.dumps(to_dict(report), indent=2, ensure_ascii=False) if args.json
             else render(report, None if args.all else SHOWN))
-    print(_CONTROL.sub("", text))
+    print(_CONTROL.sub("", text), flush=True)
     return 3 if report.cannot_tell else 0
 
 
@@ -136,6 +140,7 @@ def _changes(d: Difference, limit: int | None) -> list[str]:
     out += _section("links removed", [("-", s) for s in d.links_gone], limit)
     out += _section("not counted: may belong to the article", _both(d.doubt), limit)
     out += _section("not counted: outside the article, or switched off", _both(d.around), most)
+    out += _section("not counted: only punctuation or capital letters", _both(d.marks), most)
     if d.moved:
         which = "1 sentence stands" if d.moved == 1 else f"{d.moved} sentences stand"
         out += ["", *_wrap(f"{which} in another place than before. That is not counted as a change.")]
@@ -163,9 +168,13 @@ def _earlier(report: Report, limit: int | None) -> list[str]:
     d, copy = report.earlier_difference, report.earlier.copy
     if d.verdict == SAME:
         return ["", *_wrap(f"The copy of {copy.day} already had the text of {report.before.copy.day}.")]
-    return ["", *_wrap(f"The text did change before that. Between the copies of {copy.day} and "
-                       f"{report.before.copy.day}, {_percent(d.new_share)} of the words were new. The edit may have "
-                       "come first and the date later."), *_changes(d, limit)]
+    between = f"etween the copies of {copy.day} and {report.before.copy.day}"
+    if d.verdict == PERHAPS:
+        text = f"B{between}, the running text is the same, but something that may belong to the article changed."
+    else:
+        text = (f"The text did change before that. B{between}, {_percent(d.new_share)} of the words were new and "
+                f"{_percent(d.gone_share)} of the old ones went. The edit may have come first and the date later.")
+    return ["", *_wrap(text), f"  {copy.link}", *_changes(d, limit)]
 
 
 def to_dict(report: Report) -> dict:
@@ -183,7 +192,8 @@ def to_dict(report: Report) -> dict:
             "dates_only": [[p.old, p.new] for p in d.dates_only],
             "links_new": d.links_new, "links_gone": d.links_gone,
             "perhaps_article": [[p.old, p.new] for p in d.doubt],
-            "outside_the_article": [[p.old, p.new] for p in d.around], "moved": d.moved}
+            "outside_the_article": [[p.old, p.new] for p in d.around], "moved": d.moved,
+            "only_punctuation": [[p.old, p.new] for p in d.marks]}
 
     return {"saysupdated": __version__, "url": report.url or None, "verdict": report.verdict,
             "reason": report.cannot_tell or None, "now": side(report.now), "before": side(report.before),
