@@ -37,11 +37,13 @@ _DATE = re.compile(rf"""
 """, re.I | re.X)
 # "Reviewed" is left out on purpose: somebody read the page again, which does not claim that it changed.
 _LABEL = re.compile(r"\b(?:(?:last\s+)?(?:updated|modified|revised|edited)|last\s+update|(?:zuletzt\s+)?aktualisiert|"
-                    r"stand|mise?\s+à\s+jour|actualizado|aggiornato|atualizado|bijgewerkt|обновлено)\b|更新", re.I)
+                    r"stand|mise?\s+à\s+jour|actualizado|actualización|aggiornato|"
+                    r"aggiornamento|atualizado|atualização|bijgewerkt|обновлено)\b|更新(?:日期|日|于|於)?", re.I)
 # "The dataset was last updated on ..." is about something else. "This article was last updated on ..." is not.
 _ABOUT_THE_PAGE = re.compile(r"\b(?:article|page|post|guide|story|content|document|review|tutorial|list|entry|artikel|"
                              r"seite|beitrag|página|artículo|pagina|articolo|artigo)\b", re.I)
-_BETWEEN = re.compile(r"[\s:,|·•–—-]*(?:on|at|in|am|le|el|il|em|op|by [^|]{0,25})?[\s:,|·•–—-]*(?:\w+day,?\s+)?", re.I)
+_BETWEEN = re.compile(r"[\s:：,|·•–—-]*(?:on|at|in|am|le|el|il|em|op|by [^|]{0,25})?"
+                      r"[\s:,|·•–—-]*(?:\w+day,?\s+)?", re.I)
 _ARTICLE = re.compile(r"(?:Article|Posting|Report|HowTo|Recipe|Guide)$")
 _PAGE = re.compile(r"(?:Page|CreativeWork|Product)$")
 

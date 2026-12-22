@@ -38,6 +38,9 @@ def test_no_guessing(text):
     "Last Updated by Ada Byron on November 30, 2026", "November 30, 2026 (updated)",
     "Last modified Monday, November 30, 2026", "Zuletzt aktualisiert am 30. November 2026",
     "This article was last updated on November 30, 2026.", "Mis à jour le 30 novembre 2026", "Обновлено 30 ноября 2026",
+    "Última actualización: 30 de noviembre de 2026", "Ultimo aggiornamento: 30 novembre 2026",
+    "Atualizado em 30 de novembro de 2026", "Laatst bijgewerkt op 30 november 2026", "更新于2026年11月30日",
+    "更新日期：2026年11月30日",
 ])
 def test_dates_on_the_page(line):
     assert found(f"<p>{line}</p>") == [(ON_PAGE, "2026-11-30")]
