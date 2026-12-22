@@ -27,8 +27,8 @@ _BOX = re.compile(r"(?:^|[\s_-])(?:related|recommended|newsletter|subscribe|sign
                   r"read-next|read-more|more-from|popular|trending|toc|table-of-contents|pagination)"
                   r"(?=$|[\s_-])", re.I)
 _SENTENCE_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+(?=[\"'“‘(\[]?[A-Z0-9À-Þ])")
-_ABBREVIATION = re.compile(r"(?:\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co|U\.S)|^\d{1,2})"
-                           r"\.$")
+_ABBREVIATION = re.compile(r"(?:\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co|U\.S)"
+                           r"|^\d{1,2})\.$")
 _INVISIBLE = re.compile("[\u00ad\u200b\u200c\u200d\u2060\ufeff]")
 
 
