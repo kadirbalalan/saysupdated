@@ -310,3 +310,14 @@ def test_the_reading_time_under_the_headline_is_no_change():
 def test_a_short_sentence_under_the_headline_is_not_swallowed():
     assert compare(page_with([]), page_with(["Not for children."])).verdict == PERHAPS
     assert compare(page_with(["Not for children."]), page_with([])).verdict == PERHAPS
+
+
+def test_a_page_that_holds_the_article_twice():
+    """Once for a phone and once for a desk. The copy that holds it once has lost nothing."""
+    once = ["Title", "1. Automate it", *FILLER, "A short one."]
+    d = compare(Text(article=once * 2), Text(article=once))
+    assert (d.verdict, d.gone) == (SAME, [])
+    d = compare(Text(article=once * 2), Text(article=[s for s in once if s != "1. Automate it"]))
+    assert d.gone == ["1. Automate it"]
+    d = compare(Text(article=once), Text(article=[s.replace("A short one.", "Another.") for s in once * 2]))
+    assert d.verdict != SAME

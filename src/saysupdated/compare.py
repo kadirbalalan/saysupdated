@@ -5,7 +5,7 @@ import re
 import unicodedata
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from difflib import SequenceMatcher
 
@@ -144,6 +144,7 @@ def _undated(sentence: str) -> tuple[str, ...]:
 def compare(old: Text, new: Text, year: int | None = None) -> Difference:
     """`year` is the one the newer version is from. It decides if "2025" that is now "2026" only moved on."""
     result = Difference()
+    old, new = _read_once(old), _read_once(new)
     result.marks = _other_marks(old.article, new.article)
     gone, added = _left_over(old.article, new.article)
     result.kept = len(new.article) - len(added)
@@ -242,6 +243,23 @@ def _set_the_edges_aside(old: Text, new: Text, result: Difference) -> None:
         for pair in edge:
             result.doubt.remove(pair)
             result.around.append(pair)
+
+
+def _read_once(page: Text) -> Text:
+    """Some pages hold the whole article twice, for a phone and for a desk. If the other version holds it once, every
+    short heading would look removed."""
+    counts = Counter(map(_key, page.article))
+    long = [n for k, n in counts.items() if k.count(" ") >= 7]
+    if len(long) < 5 or sum(n % 2 == 0 for n in long) < 0.9 * len(long):
+        return page
+    left = {k: (n + 1) // 2 for k, n in counts.items()}
+    article = []
+    for piece in page.article:
+        k = _key(piece)
+        if left[k]:
+            left[k] -= 1
+            article.append(piece)
+    return replace(page, article=article)
 
 
 def _about_the_writer(page: Text) -> set[str]:
