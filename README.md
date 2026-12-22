@@ -39,11 +39,13 @@ That is `saysupdated --demo`: a year between two dates, a new year in the headli
 You need [uv](https://docs.astral.sh/uv/). No key, no account.
 
 ```bash
-uvx --from git+https://github.com/kadirbalalan/saysupdated saysupdated --demo
-uvx --from git+https://github.com/kadirbalalan/saysupdated saysupdated https://example.com/your-article
+uvx saysupdated --demo
+uvx saysupdated https://example.com/your-article
 ```
 
-A real page usually takes about 20 seconds and sometimes a minute, because the archive is asked for one thing at a time.
+A real page usually takes about 20 seconds and sometimes a minute, because the archive is asked for one thing at a time. If the
+archive is busy, `saysupdated` tries again for half a minute, shows that it is waiting, and then says that the archive is the
+problem and not your page.
 
 ```bash
 saysupdated URL --since 2026-09-01        # "we refreshed it in September": compare with the last copy before that
