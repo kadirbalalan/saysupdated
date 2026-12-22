@@ -350,6 +350,9 @@ def _in_place(old: Text, new: Text) -> list[tuple[str, str, str]]:
             continue  # the number of a step is no neighbour: the text next to it moves on when a step is added
         if _undated(a[i]) == _undated(b[j]) or not _undated(a[i]) or not _undated(b[j]):
             continue
+        if b[j].count(" ") >= 2 and i + 1 < len(a) and ids_a[i + 1][0] == ids_b[j][0] or (
+                a[i].count(" ") >= 2 and j + 1 < len(b) and ids_b[j + 1][0] == ids_a[i][0]):
+            continue  # a line was put in or taken out, and the next one is the old neighbour
         if any(s in page.spots and page.spots[s].linked for s, page in ((a[i], old), (b[j], new))):
             continue
         found.append((a[i - 1], a[i], b[j]))

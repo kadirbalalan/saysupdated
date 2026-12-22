@@ -321,3 +321,11 @@ def test_a_page_that_holds_the_article_twice():
     assert d.gone == ["1. Automate it"]
     d = compare(Text(article=once), Text(article=[s.replace("A short one.", "Another.") for s in once * 2]))
     assert d.verdict != SAME
+
+
+def test_a_line_that_was_taken_out_is_not_replaced_by_the_next_one():
+    question = "What is remote sales?"
+    then = Text(article=[*FILLER, "Table of contents", question, question, "The last sentence of them all."])
+    now = Text(article=[*FILLER, question, question, "The last sentence of them all."], around=["Table of contents"])
+    assert compare(then, now).verdict == SAME
+    assert compare(now, then).verdict == SAME

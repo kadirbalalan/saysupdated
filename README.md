@@ -43,7 +43,7 @@ uvx saysupdated --demo
 uvx saysupdated https://example.com/your-article
 ```
 
-A real page usually takes about 20 seconds and sometimes a minute, because the archive is asked for one thing at a time. If the
+A real page usually takes about 25 seconds and sometimes a minute, because the archive is asked for one thing at a time. If the
 archive is busy, `saysupdated` tries again for half a minute, shows that it is waiting, and then says that the archive is the
 problem and not your page.
 
@@ -86,22 +86,24 @@ The two links at the end lead to both versions, so you never have to take its wo
 
 ## How well it does
 
-Measured on 22 December 2026 on 66 blog posts, drawn at random from the sitemaps of 66 software companies after the rules were
-finished. (190 other pages were used while writing it. Numbers from those would flatter it, so they are not quoted here.)
+Measured on 22 December 2026 on 127 blog posts, one from each of 127 companies, drawn at random from their sitemaps after the
+rules were finished. (About 250 other pages were used while writing it. Numbers from those would flatter it, so they are not
+quoted here.)
 
-- **It had an answer for 31 of the 66.** Of the other 35, 15 had no copy from before their date, 13 never say that they were updated,
-  4 had no text without JavaScript and 3 had no copy at all.
-- **22 of the 31 verdicts were right.** All six times it said `NO TEXT CHANGE FOUND`, that was true.
-- **4 were `PERHAPS CHANGED` when nothing in the article had changed.** What it printed was a box about the author or a product.
-- **5 were wrong.** Four claimed a change that was none: a demo banner, a menu entry, a new reading time, a sentence that only gave
-  the date. So of the 20 times it said `SMALL EDIT` or `TEXT CHANGED`, 16 were true. Look at the list before you believe the
-  headline. The fifth said `PERHAPS CHANGED` when the last paragraph had been replaced.
-- **Not everything is in the right list.** On 6 pages a part of the article, such as a heading or a closing paragraph, stood only
-  under "not counted". One repeated question that was removed did not show up at all.
+- **It had an answer for 50 of the 127.** Of the other 77, 31 never say that they were updated, 20 had no copy from before their
+  date, 14 had no copy at all, 10 had no text without JavaScript, and 2 could not be read.
+- **35 of the 50 verdicts were right.** All 14 times it said `NO TEXT CHANGE FOUND`, that was true.
+- **9 were `PERHAPS CHANGED` when nothing in the article had changed.** What it printed were teasers, banners and labels.
+- **6 were wrong, and all 6 claimed a change that was none:** a box about the author (twice), order forms after the article, a
+  reading time in Japanese, a line of the table of contents, job titles in a box of their own. So of the 27 times it said
+  `SMALL EDIT` or `TEXT CHANGED`, 21 were true. Look at the list before you believe the headline.
+- **No change was missing, but some stood in the wrong list.** On 7 pages a part of the article, such as a heading, an answer or a
+  row of prices, stood only under "not counted".
 
-The judges were two independent runs of an AI model that did not see the code. They extracted both versions of each article in their
-own way and wrote down every disagreement. Later fixes to how links and headlines are listed changed none of the 66 verdicts. 31 answers are a
-small sample: take this as a rough picture, not as a rate with decimals.
+The judges were two runs of an AI model that did not see the code. They extracted both versions of each article in their own way,
+gave their verdict first and opened the report afterwards. Two faults they found, the table of contents and pages that hold the article
+twice, are fixed; the numbers above are from before that. 50 answers are a small sample: take this as a rough picture, not as a
+rate with decimals.
 
 ## Limits
 
