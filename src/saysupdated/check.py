@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 from .compare import SAME, SMALL, Difference, compare
 from .dates import Claim, claims
 from .text import Text, parse_html, read
-from .web import Copy, FetchError, Web
+from .web import Copy, FetchError, Refused, Web
 
 # Fewer words than this are a cookie wall, a bot check or a page that JavaScript would fill, not an article.
 MIN_WORDS = 120
@@ -87,8 +87,10 @@ def _check_url(report: Report, web: Web, today: date) -> None:
         html, address = web.live(report.url)
         report.now = version(html)
         addresses = _addresses(report.url, address, report.now.canonical)
-    except FetchError as error:
+    except Refused as error:
         live_error = f"the site refused the request ({error})"
+    except FetchError as error:
+        live_error = f"the site could not be reached ({error})"
     if report.now and not report.now.readable:
         live_error = f"the live page has only {report.now.text.words} words of text without JavaScript"
 

@@ -5,7 +5,7 @@ import pytest
 
 from saysupdated.check import check_url
 from saysupdated.compare import CHANGED, SAME, SMALL
-from saysupdated.web import Copy, FetchError
+from saysupdated.web import Copy, FetchError, Refused
 
 URL = "https://example.com/guide"
 TODAY = date(2026, 12, 22)
@@ -96,7 +96,8 @@ def test_one_price_in_a_table():
     (page("2026-12-01"), {}, "no copy of this page"),
     (page("2026-12-01"), {"2026-12-05": page("2026-12-01")}, "not before 2026-12-01"),
     (f"<h1>A guide</h1><p>{BODY}</p>", {"2026-11-20": page("2026-03-01")}, "does not say when it was updated"),
-    (FetchError("HTTP 403"), {}, "refused the request (HTTP 403)"),
+    (Refused("HTTP 403"), {}, "refused the request (HTTP 403)"),
+    (FetchError("timed out"), {}, "could not be reached (timed out)"),
 ])
 def test_no_answer_without_a_reason(live, pages, says):
     r = check(live, pages)
@@ -110,7 +111,7 @@ def test_since_replaces_the_date_on_the_page():
 
 
 def test_a_site_that_refuses_is_read_from_its_newest_copy():
-    r = check(FetchError("HTTP 403"), {"2026-10-20": page("2026-03-01"), "2026-12-10": page("2026-12-01")})
+    r = check(Refused("HTTP 403"), {"2026-10-20": page("2026-03-01"), "2026-12-10": page("2026-12-01")})
     assert r.verdict == SAME and r.now.copy.day == date(2026, 12, 10) and "stands for the page" in r.notes[0]
 
 
