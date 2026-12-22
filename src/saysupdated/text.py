@@ -18,13 +18,17 @@ _BLOCK = {"address", "article", "aside", "blockquote", "body", "caption", "cente
 _HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?\s*(?:;|$)",
                            re.I)
 _AROUND_ROLE = {"navigation", "contentinfo", "banner", "search", "complementary"}
+_HIDDEN_CLASS = {"hide", "hidden", "is-hidden", "d-none", "sr-only", "visually-hidden", "screen-reader-text"}
+# "hidden lg:block" and "d-none d-md-block" are hidden on a phone and shown on a desk.
+_SHOWN_ON_WIDE = re.compile(r"(?:^|\s)(?:\w+:(?!hidden)[\w-]+|d-(?:sm|md|lg|xl|xxl)-(?!none)\w+)")
 # Whole words in class names and ids only: "related-posts" is a box around the article, "correlated" is not.
 _BOX = re.compile(r"(?:^|[\s_-])(?:related|recommended|newsletter|subscribe|signup|sign-up|sidebar|breadcrumbs?|share|"
                   r"sharing|comments?|respond|cookies?|consent|advert|ads?|promo|author-bio|author-box|about-author|"
                   r"read-next|read-more|more-from|popular|trending|toc|table-of-contents|pagination)"
                   r"(?=$|[\s_-])", re.I)
 _SENTENCE_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’)\]]))\s+(?=[\"'“‘(\[]?[A-Z0-9À-Þ])")
-_ABBREVIATION = re.compile(r"(?:\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co|U\.S))\.$")
+_ABBREVIATION = re.compile(r"(?:\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|approx|No|Fig|Inc|Ltd|Co|U\.S)|^\d{1,2})"
+                           r"\.$")
 _INVISIBLE = re.compile("[\u00ad\u200b\u200c\u200d\u2060\ufeff]")
 
 
@@ -50,11 +54,19 @@ def parse_html(html: str) -> LexborHTMLParser:
 def read(tree: LexborHTMLParser) -> Text:
     if tree.body is None:
         return Text()
-    article = _find_article(tree.body)
     result = Text(title=_title(tree))
+    # Some sites keep whole other articles in the page, switched off. Set them aside before anything is measured.
+    for el in tree.body.css("[hidden], [style], [class]"):
+        if _is_hidden(el):
+            text = re.sub(r"\s+", " ", el.text(separator=" ")).strip()
+            if text and el.tag not in _UNSEEN:
+                result.around.append(text)
+                result.lines.append(text)
+            el.decompose()
+    article = _find_article(tree.body)
     for block in _blocks(tree.body, article):
         result.lines.append(block.text)
-        belongs = block.inside and not block.around and not _is_link_list(block)
+        belongs = block.inside and not block.around and not _is_link_list(block) and not _is_label(block)
         if belongs:
             result.article += [block.text] if block.row else sentences(block.text)
             result.links += block.links
@@ -73,20 +85,26 @@ def sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+def _is_label(block: _Block) -> bool:
+    """"Sign in", "or", "Share": a word or two in a bare div is furniture. With a number it may be a price."""
+    return block.tag in ("div", "section", "article") and len(block.text.split()) <= 4 and not re.search(
+        r"[\d.!?:]", block.text)
+
+
 @dataclass
 class _Block:
     text: str
-    inside: bool  # the element that holds the article
+    inside: bool  # between the headline and the end of the element that holds the text
     around: bool  # a menu, a box, a footer
     row: bool
-    heading: bool
+    tag: str
     linked: int
     links: list[str]
 
 
 def _is_link_list(block: _Block) -> bool:
     """A teaser or a menu entry is all link and does not end like a sentence. A main heading is never one."""
-    if block.heading or block.row or re.search(r"[.!?:]$", block.text):
+    if block.tag in ("h1", "h2") or block.row or re.search(r"[.!?:]$", block.text):
         return False
     return block.linked >= 0.8 * len(block.text)
 
@@ -96,60 +114,72 @@ def _blocks(body: LexborNode, article: LexborNode) -> list[_Block]:
     buffer: list[str] = []
     links: list[str] = []
     linked = 0
+    # The headline often stands above the element that holds the text, with the opening lines next to it.
+    headline = next((h for h in body.css("h1") if h.text().strip()), None)
+    starts = {article.mem_id, headline.mem_id if headline and _comes_before(headline, article, body) else 0}
+    inside = False
 
-    def flush(inside: bool, around: bool, row: bool = False, heading: bool = False) -> None:
+    def flush(inside: bool, around: bool, tag: str, row: bool = False) -> None:
         nonlocal linked
         text = re.sub(r"\s+", " ", _INVISIBLE.sub("", "".join(buffer))).strip(" |" if row else None)
         if re.search(r"\w", text) and not re.fullmatch(r"\d{1,2}\.?", text):  # a bare "3" is a step number
             text = re.sub(r"(?:\s*\|\s*)+", " | ", text) if row else text
-            out.append(_Block(text, inside, around, row, heading, linked, links[:]))
+            out.append(_Block(text, inside, around, row, tag, linked, links[:]))
         buffer.clear()
         links.clear()
         linked = 0
 
-    def walk(el: LexborNode, inside: bool, around: bool, in_link: bool, in_row: bool) -> None:
-        nonlocal linked
+    def walk(el: LexborNode, around: bool, in_link: bool, in_row: bool, in_heading: bool) -> None:
+        nonlocal linked, inside
         tag = el.tag
         if tag == "-text":
             text = el.text_content or ""
             buffer.append(text)
             linked += len(text.strip()) if in_link else 0
             return
-        if tag.startswith("-") or tag in _UNSEEN or _is_hidden(el):
+        if tag.startswith("-") or tag in _UNSEEN:
             return
         if tag == "br":
             buffer.append(" ")
             return
         inline = tag not in _BLOCK or (in_row and tag != "table")
         if not inline:
-            flush(inside, around)  # what came before this block belongs to its parent
-        inside = inside or el.mem_id == article.mem_id
+            flush(inside, around, el.parent.tag)  # what came before this block belongs to its parent
+        if el.mem_id in starts:
+            inside = True
         around = around or _is_around(el)
         if in_row and tag in _BLOCK:
             buffer.append(" | " if tag in ("td", "th") else " ")
         if tag in ("a", "button"):
             address = el.attributes.get("href") or ""
-            # A heading is often a link to itself, or an anchor without an address. Only a link that leads away counts.
-            in_link = in_link or tag == "button" or not (address == "" or address.startswith("#"))
+            # A heading is often a link to itself. In a list, such links are the table of contents.
+            in_link = in_link or not (in_heading and (address == "" or address.startswith("#")))
             if address.startswith(("http://", "https://")):
                 links.append(address)
         # A heading, a table or several paragraphs inside a row mean that the table is there for the layout.
         row = tag == "tr" and not el.css_first("table, h1, h2, p + p")
         if tag == "sup":
             buffer.append(" ")
+        in_heading = in_heading or tag in ("h1", "h2", "h3", "h4", "h5", "h6")
         for child in el.iter(include_text=True):
-            walk(child, inside, around, in_link, in_row or row)
+            walk(child, around, in_link, in_row or row, in_heading)
         if tag == "sup":
             buffer.append(" ")
         if not inline:
-            flush(inside, around, row, tag in ("h1", "h2"))
+            flush(inside, around, tag, row)
+        if el.mem_id == article.mem_id:
+            inside = False
 
     walk(body, False, False, False, False)
     return out
 
 
 def _is_hidden(el: LexborNode) -> bool:
-    return "hidden" in el.attributes or bool(_HIDDEN_STYLE.search(el.attributes.get("style") or ""))
+    if el.tag in ("html", "body"):
+        return False
+    names = el.attributes.get("class") or ""
+    return ("hidden" in el.attributes or bool(_HIDDEN_STYLE.search(el.attributes.get("style") or ""))
+            or not _HIDDEN_CLASS.isdisjoint(names.split()) and not _SHOWN_ON_WIDE.search(names))
 
 
 def _is_around(el: LexborNode) -> bool:
@@ -185,13 +215,14 @@ def _find_article(body: LexborNode) -> LexborNode:
         if child is None or child.tag in ("p", "table", "ul", "ol") or _prose(child) < 0.95 * total:
             break
         here = child
-    # The headline often stands above the element that holds the text, with the opening lines next to it.
-    headline = next((h for h in body.css("h1") if h.text().strip()), None)
-    if headline:
-        above = {el.mem_id for el in _parents(headline)}
-        while here.mem_id not in above and here.mem_id != body.mem_id:
-            here = here.parent
     return here
+
+
+def _comes_before(first: LexborNode, second: LexborNode, body: LexborNode) -> bool:
+    for el in body.css("*"):
+        if el.mem_id in (first.mem_id, second.mem_id):
+            return el.mem_id == first.mem_id
+    return False
 
 
 def _title(tree: LexborHTMLParser) -> str:

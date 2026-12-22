@@ -50,6 +50,40 @@ def test_the_headline_and_the_opening_lines_above_the_article():
     assert text[:2] == ["Title", "Opening line."]
 
 
+def test_what_follows_the_text_is_not_part_of_it():
+    page = read(parse_html(f"""<main><h1>Title</h1><p>Opening line.</p><div><p>{LONG * 20}</p></div>
+      <section><h2>Recommended</h2><p>A teaser that changes every day.</p></section></main>"""))
+    assert "Recommended" in page.around and "Recommended" not in page.article and page.article[1] == "Opening line."
+
+
+def test_other_articles_that_are_switched_off_are_not_read():
+    text = article(f"""<h1>Title</h1><div><p>{LONG * 3}</p></div><div class="card"><div class="hide"><p>{LONG * 90}</p>
+      </div></div><p class="sr-only">Skip.</p>""")
+    assert text == ["Title"] + [LONG.strip()] * 3
+
+
+def test_text_that_is_hidden_on_a_phone_only_is_read():
+    for names in ("hidden lg:block", "d-none d-md-block", "hide-on-print"):
+        text = article(f'<h1>Title</h1><div><p>{LONG}</p><p class="{names}">Seen on a desk.</p></div>')
+        assert text[-1] == "Seen on a desk."
+
+
+def test_switched_off_text_is_set_aside_and_not_lost():
+    page = read(parse_html('<p>Q</p><p class="hidden">An answer behind a click.</p>'))
+    assert (page.article, page.around) == (["Q"], ["An answer behind a click."])
+
+
+def test_labels_are_furniture_but_prices_are_not():
+    boxes = "<div>Sign in</div><div>or</div><div>79 euros</div><div>Sold out.</div>"
+    page = read(parse_html(f"<div><p>{LONG}</p>{boxes}</div>"))
+    assert page.article == [LONG.strip(), "79 euros", "Sold out."] and page.around == ["Sign in", "or"]
+
+
+def test_the_table_of_contents_is_not_part_of_the_article():
+    assert article(f'<h1>Title</h1><div><ul><li><a href="#a">First part</a></li></ul><p>{LONG}</p></div>') == [
+        "Title", LONG.strip()]
+
+
 def test_a_heading_that_links_to_itself_belongs_to_the_article():
     for link in ("<h2><a href=/a>Step 2</a></h2>", "<h3><a href=#x>Step 2</a></h3>", "<h2><i><a>Step 2</a></i></h2>",
                  "<h2><div><a>Step 2</a></div></h2>"):
@@ -68,6 +102,10 @@ def test_text_in_the_second_column_is_not_cut_off():
     """The main column holds 90% of the writing. The rest has to stay in, or a change there would be missed."""
     html = f"<body><div><p>{LONG * 9}</p></div><div><p>{LONG}</p></div></body>"
     assert len(article(html)) == 10
+
+
+def test_a_numbered_heading_stays_whole():
+    assert sentences("5. Which trial is right for you?") == ["5. Which trial is right for you?"]
 
 
 def test_sentences():
