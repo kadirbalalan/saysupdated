@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "saysupdated"
+description = "The page says it was updated. See what changed since the last archived copy that still showed the older date."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kadir Balalan" }]
+keywords = ["seo", "content", "freshness", "wayback-machine", "internet-archive", "diff", "dates"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Text Processing :: Markup :: HTML",
+]
+dependencies = ["selectolax>=0.4"]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/kadirbalalan/saysupdated"
+Issues = "https://github.com/kadirbalalan/saysupdated/issues"
+
+[project.scripts]
+saysupdated = "saysupdated.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.hatch.version]
+path = "src/saysupdated/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "tools", "README.md", "LICENSE"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B024"]
