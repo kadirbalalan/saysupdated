@@ -18,6 +18,7 @@ AGENT = f"saysupdated/{__version__} (+https://github.com/kadirbalalan/saysupdate
 ARCHIVE = "https://web.archive.org"
 _MAX_BYTES = 15_000_000
 _TOO_BIG = "more than 15 MB"
+_TRIES = 4  # for the archive, with 5, 10 and 20 seconds in between
 
 
 class FetchError(Exception):
@@ -68,7 +69,8 @@ class Web:
             assert all(re.fullmatch(r"\d{14}", c.stamp) and c.day for c in copies)
             return copies
         except (ValueError, TypeError, LookupError, AssertionError):
-            raise FetchError("the Internet Archive sent something that is not a list of copies") from None
+            raise FetchError("the Internet Archive sent something else instead of its list of copies, which happens "
+                             "when it is down. Try again later") from None
 
     def copy(self, copy: Copy) -> tuple[str, Copy]:
         """The page as it was archived, without the banner and the rewritten links, and the copy it really is: the
@@ -95,12 +97,12 @@ class Web:
     def _archive(self, url: str) -> tuple[str, str]:
         time.sleep(max(0.0, self._last + self.pause - time.monotonic()))
         try:
-            return self._get(url, tries=4, wait=5)
+            return self._get(url, tries=_TRIES, wait=5)
         except Refused:
             raise
         except FetchError as error:
-            raise FetchError(f"the Internet Archive did not answer ({error}). It is often busy; try again in a few "
-                             "minutes") from None
+            raise FetchError(f"the Internet Archive is busy or down ({error}, asked {_TRIES} times). That says nothing "
+                             "about your page; try again in a few minutes") from None
         finally:
             self._last = time.monotonic()
 
@@ -113,7 +115,9 @@ class Web:
             raise FetchError("this is not a valid address") from None
         for attempt in range(tries):
             if attempt:
-                time.sleep(wait * 2 ** (attempt - 1))
+                pause = wait * 2 ** (attempt - 1)
+                self.say(f"no answer ({reason}), trying again in {pause:g} seconds ({attempt + 1} of {tries})")
+                time.sleep(pause)
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     body = _unpack(self._read(response))
@@ -125,7 +129,8 @@ class Web:
             except http.client.InvalidURL:
                 raise FetchError("this is not a valid address") from None
             except (OSError, zlib.error, http.client.HTTPException) as error:
-                reason = str(getattr(error, "reason", error)) or type(error).__name__
+                cause = getattr(error, "reason", error)
+                reason = (getattr(cause, "strerror", None) or str(cause) or type(cause).__name__).lower()
         raise FetchError(reason)
 
 

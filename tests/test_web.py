@@ -50,9 +50,13 @@ def test_a_no_is_not_asked_again(server):
 
 
 def test_an_archive_that_stays_down(server):
+    """The person waits for half a minute, so say why, and say that it is not the page's fault."""
     server.answers += [(503, b"", {})] * 9
-    with pytest.raises(FetchError, match="did not answer"):
-        Web().copies("https://example.com/", date(2026, 1, 1))
+    said = []
+    with pytest.raises(FetchError, match=r"busy or down \(HTTP 503, asked 4 times\)\. That says nothing about your page"):
+        Web(say=said.append).copies("https://example.com/", date(2026, 1, 1))
+    assert len(server.seen) == 4 and len(said) == 4
+    assert said[1].startswith("no answer (HTTP 503), trying again in ") and said[1].endswith("(2 of 4)")
 
 
 def test_the_address_after_a_redirect(server):
@@ -97,7 +101,7 @@ def test_only_good_copies_and_one_a_day_are_asked_for(server):
                                     b'[["timestamp"], ["20261340000000"]]', b"<html>"])
 def test_a_list_of_copies_that_is_none(server, answer):
     server.answers += [(200, answer, {})]
-    with pytest.raises(FetchError, match="not a list of copies"):
+    with pytest.raises(FetchError, match="instead of its list of copies"):
         Web().copies("https://example.com/", date(2026, 1, 1))
 
 

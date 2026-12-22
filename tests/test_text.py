@@ -220,3 +220,24 @@ def test_a_page_full_of_initials():
 def test_an_article_in_parts_that_are_articles_themselves():
     parts = "".join(f"<article><h2>Update {i}</h2><p>{LONG * 9}</p></article>" for i in range(3))
     assert "Update 2" in article(f"<main><h1>Title</h1><p>{LONG * 9}</p>{parts}</main>")
+
+
+def test_descriptions_in_a_menu_are_not_the_article():
+    """A menu made of divs, each entry with a paragraph of its own, above an article that has only short ones."""
+    entries = "".join(f"<div><a href='/{i}'>Entry {i}</a><p>{LONG if i == 3 else 'What this entry is for.'}</p></div>"
+                      for i in range(8))
+    guide = "<h1>The guide</h1><p>In this chapter you will find out what to look for.</p><p>It is free.</p>"
+    text = read(parse_html(f"<div><div class=top>{entries}</div></div><section><div>{guide}</div></section>"))
+    assert text.article == ["The guide", "In this chapter you will find out what to look for.", "It is free."]
+
+
+def test_the_foot_of_the_page_begins_at_the_copyright_line():
+    foot = "<div>© 2026 Example Ltd. All rights reserved.</div><p>All product names belong to somebody.</p>"
+    text = read(parse_html(f"<h1>Title</h1><p>{LONG}</p><p>The photo is © 2024 by Ada.</p>{foot}"))
+    assert text.article == ["Title", LONG.strip(), "The photo is © 2024 by Ada."]
+    assert "All product names belong to somebody." in text.around
+
+
+def test_a_copyright_line_in_the_middle_ends_nothing():
+    text = article(f"<h1>Title</h1><p>{LONG}</p><p>© 2024 Ada Kane</p>{f'<p>{LONG}</p>' * 8}<p>The end.</p>")
+    assert text[-1] == "The end." and text.count(LONG.strip()) == 9

@@ -280,3 +280,33 @@ def test_a_new_headline_replaces_the_old_one():
         page.spots[title] = Spot(0, True, False)
     d = compare(old, new)
     assert d.reworded == [Pair(old.title, new.title)] and not d.gone and not d.new and d.verdict != SAME
+
+
+@pytest.mark.parametrize("line", [
+    "This article was updated on October 27, 2022",
+    "This post was originally published in May 2021 and has been updated for accuracy and comprehensiveness.",
+    "Last updated on October 27, 2022"])
+def test_a_sentence_that_only_gives_the_date_is_no_change(line):
+    assert diff("", line).verdict == SAME
+
+
+@pytest.mark.parametrize("line", [
+    "This article was updated on October 27, 2022 with the new price of 49 euros.",
+    "This article was withdrawn on October 27, 2022.",
+    "The dosage in this article was updated on October 27, 2022."])
+def test_a_sentence_that_says_more_than_the_date_is_a_change(line):
+    assert diff("", line).verdict in (SMALL, CHANGED)
+
+
+def page_with(under_the_headline):
+    pieces = ["1 in 3 of our readers already know this.", *under_the_headline, *FILLER]
+    return Text(title=pieces[0], article=pieces, spots={p: Spot(i, i == 0, False) for i, p in enumerate(pieces)})
+
+
+def test_the_reading_time_under_the_headline_is_no_change():
+    assert compare(page_with([]), page_with(["1–2 minutes"])).verdict == SAME
+
+
+def test_a_short_sentence_under_the_headline_is_not_swallowed():
+    assert compare(page_with([]), page_with(["Not for children."])).verdict == PERHAPS
+    assert compare(page_with(["Not for children."]), page_with([])).verdict == PERHAPS

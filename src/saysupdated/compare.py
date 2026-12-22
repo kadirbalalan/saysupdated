@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 
 from .dates import _DATE
 from .dates import _MONTH as MONTH
-from .text import UNSPACED, Text
+from .text import UNSPACED, Text, sentences
 
 SAME = "no text change found"
 PERHAPS = "perhaps changed"
@@ -58,6 +58,11 @@ _WHEN = re.compile(rf"\b\d{{1,2}}[:.]\d\d(?::\d\d)?\s*(?:[ap]\.?m\.?|uhr|h)?"
                    rf"\b\d{{1,2}}/\d{{1,2}}/\d\d\b|\b(?:{MONTH})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!\s*[%€$£])|"
                    rf"\b\d{{1,2}}\.?\s+(?:{MONTH})\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b,?|"
                    r"\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b,?", re.I)
+# "This article was updated on October 27, 2022", "This post was first published in May 2021 and updated for accuracy."
+_ABOUT_THE_DATE = set(
+    "this the article page post guide story blog piece content was is has been were it originally first most recently "
+    "updated published posted modified revised since then for accuracy freshness clarity relevance comprehensiveness "
+    "completeness with new information".split())
 _BYLINE_WORDS = set(
     "by on at in and of the last ago am um von vom le par el por il di de em op door г года в от aktualisiert zuletzt "
     "mis mise à jour publié actualizado publicado aggiornato pubblicato atualizado bijgewerkt обновлено "
@@ -116,6 +121,10 @@ def _is_byline(rest: str, sentence: str) -> bool:
 def _undated(sentence: str) -> tuple[str, ...]:
     """The sentence without its dates and years, so that "in 2025" and "in 2026" are the same. A full date in the middle
     of prose stays: "support ends on March 3, 2028" is a fact."""
+    if _DATE.search(sentence) and _STAMP.search(sentence):
+        words = re.findall(r"[^\W\d_]+", _DATE.sub(" ", sentence).lower())
+        if _ABOUT_THE_DATE | _BYLINE_WORDS >= set(words):
+            return ()  # a sentence that says when the page was updated, and nothing else
     bare = _STAMP.sub(" ", _DATE.sub(" ", sentence))
     if bare != sentence or len(sentence) < 80:
         bare = _WHEN.sub(" ", bare)
@@ -205,7 +214,9 @@ def _set_the_edges_aside(old: Text, new: Text, result: Difference) -> None:
                    if s in page.spots and is_writing(s, page)]
         if len(anchors) < 3:
             continue
-        first, last = min(anchors), max(anchors)
+        # The headline alone is no beginning: between it and the text stand the date, the writer and the reading time.
+        title = {page.spots[s].at for s in sentences(page.title) if s in page.spots}
+        first, last = min((a for a in anchors if a not in title), default=min(anchors)), max(anchors)
         after = [s for s in left if page.spots[s].at > last]
         words, counts = 0, True
         for piece in after:
@@ -217,12 +228,17 @@ def _set_the_edges_aside(old: Text, new: Text, result: Difference) -> None:
         for pair in [p for p in result.reworded if _key(p.old if page is old else p.new) in ends]:
             result.reworded.remove(pair)
             result.doubt.append(pair)
+
+        # "Not for children." right under the headline is short, but it is a sentence.
+        opening = {s for s, spot in page.spots.items() if title and max(title) < spot.at < first
+                   and re.search(r"[.!?]$", s)}
         for piece in aside:
             left.remove(piece)
             pair = Pair(piece, "") if page is old else Pair("", piece)
-            (result.doubt if is_writing(piece, page) else result.around).append(pair)
+            (result.doubt if is_writing(piece, page) or piece in opening else result.around).append(pair)
         edge = [p for p in result.doubt if (s := p.old if page is old else p.new) in page.spots and s not in aside
-                and not first < page.spots[s].at < last and not is_writing(s, page) and not (p.old and p.new)]
+                and not first < page.spots[s].at < last and not is_writing(s, page) and s not in opening
+                and not (p.old and p.new)]
         for pair in edge:
             result.doubt.remove(pair)
             result.around.append(pair)

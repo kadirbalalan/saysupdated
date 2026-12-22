@@ -34,6 +34,9 @@ UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4
 _BYLINE = re.compile(r"(?:(?:written|posted|edited|(?:medically |fact[- ]|expert )?(?:reviewed|checked))\s*by|by|"
                      r"author)\b:?\s*(?-i:[A-Z])[^.!?]{0,120}$", re.I)
 _READ_TIME = re.compile(r"\b\d+\s*[- ]?min(?:ute)?s?\.?\s+(?:read|reading)\b|\bread(?:ing)?\s+time\b", re.I)
+# The line at the foot of a page. What follows it is legal text and never the article.
+_COPYRIGHT = re.compile(r"(?:copyright\s*)?(?:©|\(c\))\s*(?:copyright\s*)?.{0,60}?"
+                        r"(?:\b(?:19|20)\d\d\b|all rights reserved)|copyright\s+(?:19|20)\d\d\b", re.I)
 _BUTTON = re.compile(r"(?:^|[\s_-])(?:btn|button|cta)(?=$|[\s_-])", re.I)
 _PRICE = re.compile(r"[$€£¥₹]\s?\d|\d\s?[$€£¥₹]|\d\s(?:euros?|dollars?|pounds?|EUR|USD|GBP)\b")
 # These belong to an article even when they stand after its end.
@@ -108,7 +111,9 @@ def read(tree: LexborHTMLParser) -> Text:
         result.hidden.append(text)
         belongs = article.mem_id in parents and not boxed and names.isdisjoint(parents)
         (result.doubt if belongs else result.around).extend(sentences(text))
-    for at, block in enumerate(_blocks(tree.body, article)):
+    blocks = _blocks(tree.body, article)
+    foot = _foot(blocks)
+    for at, block in enumerate(blocks):
         result.lines.append(block.text)
         if not block.around:
             result.first.append(block.text)
@@ -116,7 +121,7 @@ def read(tree: LexborHTMLParser) -> Text:
         spot = Spot(at, block.tag in _HEADINGS, _is_link_list(block))
         for piece in pieces:
             result.spots.setdefault(piece, spot)
-        if block.around or not (block.inside or block.part) or _is_byline(block, result.people):
+        if at >= foot or block.around or not (block.inside or block.part) or _is_byline(block, result.people):
             result.around.append(block.text)
         elif block.boxed:
             result.doubt += pieces
@@ -140,6 +145,15 @@ def sentences(text: str) -> list[str]:
         else:
             parts.append(part)
     return [p.strip() for p in parts if p.strip()]
+
+
+def _foot(blocks: list[_Block]) -> int:
+    """Where the foot of the page begins: at the last copyright line, if hardly any writing comes after it."""
+    for at in range(len(blocks) - 1, -1, -1):
+        if _COPYRIGHT.match(blocks[at].text) and len(blocks[at].text) < 600:
+            after = sum(len(b.text) for b in blocks[at + 1:] if b.tag == "p" and len(b.text) > 80)
+            return at if after < 600 else len(blocks)
+    return len(blocks)
 
 
 def _is_byline(block: _Block, people: set[str]) -> bool:
@@ -353,22 +367,39 @@ def _parents(el: LexborNode) -> Iterator[LexborNode]:
         yield el
 
 
-def _prose(el: LexborNode) -> int:
+def _prose(el: LexborNode, without: set[int] | frozenset[int] = frozenset()) -> int:
     """Characters in paragraphs that are long enough to be somebody's writing."""
     found = [el] if el.tag == "p" else el.css("p")
-    return sum(len(t) for p in found if len(t := p.text().strip()) > 80)
+    return sum(len(t) for p in found if p.mem_id not in without and len(t := p.text().strip()) > 80)
 
 
 def _find_article(body: LexborNode) -> LexborNode:
     """Go down the tree for as long as one child holds nearly all of the writing. When in doubt, stay outside: extra
     text shows up as extra changes, which a person can see, but text that was cut off would hide a change."""
-    here, total = body, _prose(body)
+    headline = next((h for h in body.css("h1") if h.text().strip()), None)
+    above = _paragraphs_above(headline, body) if headline else set()
+
+    def prose(el: LexborNode) -> int:
+        return _prose(el, above)
+    here, total = body, prose(body)
     while total:
-        child = max(here.iter(), key=_prose, default=None)
-        if child is None or child.tag in ("p", "table", "ul", "ol") or _prose(child) < 0.95 * total:
+        child = max(here.iter(), key=prose, default=None)
+        if child is None or child.tag in ("p", "table", "ul", "ol") or prose(child) < 0.95 * total:
             break
         here = child
     return here
+
+
+def _paragraphs_above(headline: LexborNode, body: LexborNode) -> set[int]:
+    """The paragraphs before the headline. They describe the entries of a menu, unless they are a lot of writing."""
+    if _prose_before(headline, body) >= 600:
+        return set()
+    found = set()
+    for el in body.css("h1, p"):
+        if el.mem_id == headline.mem_id:
+            break
+        found.add(el.mem_id)
+    return found
 
 
 def _prose_before(headline: LexborNode, article: LexborNode) -> int:
