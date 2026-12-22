@@ -1,7 +1,7 @@
 """Fetch the live page and its copies in the Internet Archive."""
 from __future__ import annotations
 
-import gzip
+import http.client
 import json
 import re
 import time
@@ -17,6 +17,7 @@ from . import __version__
 AGENT = f"saysupdated/{__version__} (+https://github.com/kadirbalalan/saysupdated)"
 ARCHIVE = "https://web.archive.org"
 _MAX_BYTES = 15_000_000
+_TOO_BIG = "more than 15 MB"
 
 
 class FetchError(Exception):
@@ -59,23 +60,42 @@ class Web:
             "collapse": "timestamp:8"}) + "&filter=statuscode:200&filter=mimetype:text/html"
         self.say("asking the Internet Archive for copies")
         try:
-            rows = self._archive(f"{ARCHIVE}/cdx/search/cdx?{query}").strip()
+            rows = self._archive(f"{ARCHIVE}/cdx/search/cdx?{query}")[0].strip()
         except Refused:
             raise FetchError("the Internet Archive does not give out copies of this site") from None
         try:
-            return [Copy(row[0], url) for row in json.loads(rows or "[]")[1:]]
-        except ValueError:
+            copies = [Copy(str(row[0]), url) for row in json.loads(rows or "[]")[1:]]
+            assert all(re.fullmatch(r"\d{14}", c.stamp) and c.day for c in copies)
+            return copies
+        except (ValueError, TypeError, LookupError, AssertionError):
             raise FetchError("the Internet Archive sent something that is not a list of copies") from None
 
-    def copy(self, copy: Copy) -> str:
-        """The page as it was archived, without the banner and the rewritten links."""
+    def copy(self, copy: Copy) -> tuple[str, Copy]:
+        """The page as it was archived, without the banner and the rewritten links, and the copy it really is: the
+        archive may pass on a request to the copy of another day."""
         self.say(f"reading the copy of {copy.day}")
-        return self._archive(f"{ARCHIVE}/web/{copy.stamp}id_/{copy.url}")
+        html, address = self._archive(f"{ARCHIVE}/web/{copy.stamp}id_/{copy.url}")
+        found = re.search(r"/web/(\d{14})(?:id_)?/", address)
+        return html, Copy(found[1], copy.url) if found else copy
 
-    def _archive(self, url: str) -> str:
+    def _read(self, response: http.client.HTTPResponse) -> bytes:
+        """The whole body or an error: half a page would look like a page that lost half of its text."""
+        body, end = b"", time.monotonic() + 3 * self.timeout
+        while chunk := response.read1(1 << 20):
+            body += chunk
+            if len(body) > _MAX_BYTES:
+                raise Refused(_TOO_BIG)
+            if time.monotonic() > end:
+                raise OSError("the page arrives too slowly")
+        announced = response.headers.get("Content-Length", "")
+        if announced.isdigit() and len(body) < int(announced):
+            raise OSError("only a part of the page arrived")
+        return body
+
+    def _archive(self, url: str) -> tuple[str, str]:
         time.sleep(max(0.0, self._last + self.pause - time.monotonic()))
         try:
-            return self._get(url, tries=4, wait=5)[0]
+            return self._get(url, tries=4, wait=5)
         except Refused:
             raise
         except FetchError as error:
@@ -86,27 +106,54 @@ class Web:
 
     def _get(self, url: str, tries: int, wait: float = 1) -> tuple[str, str]:
         reason = ""
+        try:
+            request = urllib.request.Request(plain_address(url), headers={
+                "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.5", "Accept-Encoding": "gzip"})
+        except ValueError:
+            raise FetchError("this is not a valid address") from None
         for attempt in range(tries):
             if attempt:
                 time.sleep(wait * 2 ** (attempt - 1))
-            request = urllib.request.Request(url, headers={
-                "User-Agent": AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.5", "Accept-Encoding": "gzip"})
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    body = _unpack(response.read(_MAX_BYTES))
+                    body = _unpack(self._read(response))
                     return decode(body, response.headers.get_content_charset()), response.url
             except urllib.error.HTTPError as error:
                 reason = f"HTTP {error.code}"
                 if error.code not in (408, 429, 500, 502, 503, 504):
                     raise Refused(reason) from None
-            except (OSError, EOFError, zlib.error) as error:
+            except http.client.InvalidURL:
+                raise FetchError("this is not a valid address") from None
+            except (OSError, zlib.error, http.client.HTTPException) as error:
                 reason = str(getattr(error, "reason", error)) or type(error).__name__
         raise FetchError(reason)
 
 
+def plain_address(url: str) -> str:
+    """The address in the letters that HTTP allows: https://example.com/köln becomes https://example.com/k%C3%B6ln."""
+    parts = urllib.parse.urlsplit(url.strip())
+    host = parts.hostname or ""
+    if not host or re.search(r"[\s/\\]", host):
+        raise ValueError(url)
+    if not host.isascii():
+        host = host.encode("idna").decode()
+    port = f":{parts.port}" if parts.port else ""
+    host = f"[{host}]" if ":" in host else host
+    path, query = (urllib.parse.quote(p, safe="/:;,@!$&'()*+=~%?[]|") for p in (parts.path, parts.query))
+    return urllib.parse.urlunsplit((parts.scheme.lower(), host + port, path or "/", query, ""))
+
+
 def _unpack(body: bytes) -> bytes:
     # The archive replays some pages packed without saying so in the headers.
-    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+    if body[:2] != b"\x1f\x8b":
+        return body
+    unpacker = zlib.decompressobj(31)
+    out = unpacker.decompress(body, _MAX_BYTES + 1)
+    if len(out) > _MAX_BYTES:
+        raise Refused(_TOO_BIG)
+    if not unpacker.eof:
+        raise OSError("only a part of the page arrived")
+    return out
 
 
 def decode(body: bytes, charset: str | None = None) -> str:
@@ -115,6 +162,6 @@ def decode(body: bytes, charset: str | None = None) -> str:
         try:
             if name:
                 return body.decode(name)
-        except (LookupError, UnicodeDecodeError):
+        except (LookupError, UnicodeError):
             continue
     return body.decode("cp1252", "replace")

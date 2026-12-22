@@ -35,7 +35,7 @@ def test_what_stands_around_the_article_is_kept_apart():
       <p><a href="https://example.com/recall?utm_source=x">This stove was recalled in June.</a></p></main>
       <footer>Copyright</footer>"""))
     assert page.article == ["Title", LONG.strip(), "This stove was recalled in June."]
-    assert page.around == ["Home", "You may also like this one.", "Another article", "Copyright"]
+    assert page.around == ["Home", "You may also like this one.", "Copyright"] and page.doubt == ["Another article"]
     assert page.links == ["https://example.com/recall?utm_source=x"]
 
 
@@ -70,13 +70,13 @@ def test_text_that_is_hidden_on_a_phone_only_is_read():
 
 def test_switched_off_text_is_set_aside_and_not_lost():
     page = read(parse_html('<p>Q</p><p class="hidden">An answer behind a click.</p>'))
-    assert (page.article, page.around) == (["Q"], ["An answer behind a click."])
+    assert (page.article, page.doubt) == (["Q"], ["An answer behind a click."])
 
 
 def test_labels_are_furniture_but_prices_are_not():
     boxes = "<div>Sign in</div><div>or</div><div>79 euros</div><div>Sold out.</div>"
     page = read(parse_html(f"<div><p>{LONG}</p>{boxes}</div>"))
-    assert page.article == [LONG.strip(), "79 euros", "Sold out."] and page.around == ["Sign in", "or"]
+    assert page.article == [LONG.strip(), "79 euros", "Sold out."] and page.doubt == ["Sign in", "or"]
 
 
 def test_the_table_of_contents_is_not_part_of_the_article():
@@ -116,3 +116,35 @@ def test_sentences():
 def test_empty_pages():
     for html in ("", "   ", "<html></html>", "plain words"):
         read(parse_html(html))
+
+
+def test_the_headline_counts_even_in_a_banner():
+    page = f'<header role="banner"><h1>It is safe</h1></header><main><p>{LONG * 3}</p></main>'
+    assert article(page)[0] == "It is safe"
+
+
+def test_notes_after_the_end_may_belong_to_the_article():
+    page = read(parse_html(f"""<main><h1>Title</h1><div><p>{LONG * 20}</p></div>
+      <section class="footnotes"><ol><li>Based on 12 lamps.</li></ol></section></main>"""))
+    assert page.doubt == ["Based on 12 lamps."]
+
+
+def test_code_formulas_and_numbers_are_read():
+    text = article(f"""<p>{LONG}</p><pre>if a == b: stop()</pre><p>At most <math><mn>50</mn></math> volts.</p>
+      <div>9</div><div>1200</div>""")
+    assert text[1:] == ["if a == b: stop()", "At most 50 volts.", "9", "1200"]
+
+
+def test_nothing_that_steers_a_terminal_gets_through():
+    text = article(f"<p>{LONG}</p><p>\x1b[31mred\x1b[0m &#27;]0;title&#7; \u202eback</p>")
+    assert text[1] == "[31mred[0m ]0;title back"
+
+
+def test_words_in_japanese_are_counted():
+    text = read(parse_html("<p>この机のランプはとても明るくて使いやすいです。価格は64ユーロです。</p>"))
+    assert text.words > 10 and len(text.article) == 2
+
+
+def test_two_numbers_in_two_spans():
+    text = article(f"<p>{LONG}</p><p><span>Updated: May 3, 2026</span><span>13 min</span></p>")
+    assert text[1] == "Updated: May 3, 2026 13 min"

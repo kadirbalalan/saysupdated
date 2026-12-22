@@ -66,3 +66,23 @@ def test_all_three_places_in_the_order_a_reader_meets_them():
       <script type="application/ld+json">{"@type": "NewsArticle", "dateModified": "2026-12-01"}</script></head>
       <p>Updated November 30, 2026</p>"""
     assert found(html) == [(ON_PAGE, "2026-11-30"), (JSON_LD, "2026-12-01"), (META, "2026-12-02")]
+
+
+def test_a_date_in_a_box_needs_the_page_to_agree():
+    boxed = ["Updated December 20, 2026"]
+    data = parse_html('<meta property="article:modified_time" content="2026-12-20">')
+    other = parse_html('<meta property="article:modified_time" content="2026-03-01">')
+    assert claims(parse_html(""), [], boxed) == []
+    assert [c.where for c in claims(other, [], boxed)] == ["meta tag"]
+    assert claims(data, [], boxed)[0].where == "on the page"
+    assert claims(parse_html(""), ["Updated March 1, 2026"], boxed)[0].day.month == 3
+
+
+def test_the_first_article_in_the_data_is_the_page():
+    node = '{{"@type": "Article", "dateModified": "2026-0{}-01"}}'.format
+    page = parse_html(f'<script type="application/ld+json">[{node(3)}, {node(5)}]</script>')
+    assert claims(page, [])[0].day.month == 3
+
+
+def test_data_that_is_nested_without_end():
+    assert claims(parse_html(f'<script type="application/ld+json">{"[" * 200_000}</script>'), []) == []

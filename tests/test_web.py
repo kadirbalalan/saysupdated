@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from saysupdated import web
-from saysupdated.web import FetchError, Refused, Web, decode
+from saysupdated.web import Copy, FetchError, Refused, Web, decode, plain_address
 
 
 @pytest.fixture
@@ -74,6 +74,58 @@ def test_packed_without_a_header(server):
 @pytest.mark.parametrize("body, charset", [
     ("Straße".encode("latin-1"), "iso-8859-1"), ('<meta charset="iso-8859-1">Straße'.encode("latin-1"), None),
     ("Straße".encode(), None), ("Straße".encode("latin-1"), None), ("Straße".encode(), "no-such-charset"),
+    ("Straße".encode(), "undefined"),
 ])
 def test_decoding(body, charset):
     assert decode(body, charset).endswith("Straße")
+
+
+def test_copies_are_asked_for_as_they_were_and_named_for_what_they_are(server):
+    copy = Copy("20261120120000", "https://example.com/a")
+    server.answers += [(302, b"", {"Location": "/web/20250105080000id_/https://example.com/a"}), (200, b"old", {})]
+    assert Web().copy(copy) == ("old", Copy("20250105080000", copy.url))
+    assert server.seen[0] == "/web/20261120120000id_/https://example.com/a"
+
+
+def test_only_good_copies_and_one_a_day_are_asked_for(server):
+    server.answers += [(200, b"[]", {})]
+    assert Web().copies("https://example.com/", date(2026, 1, 1)) == []
+    assert all(x in server.seen[0] for x in ("collapse=timestamp%3A8&", "filter=statuscode:200", "from=20260101"))
+
+
+@pytest.mark.parametrize("answer", [b'{"error": "x"}', b"5", b'[["timestamp"], []]', b'[["timestamp"], ["2026"]]',
+                                    b'[["timestamp"], ["20261340000000"]]', b"<html>"])
+def test_a_list_of_copies_that_is_none(server, answer):
+    server.answers += [(200, answer, {})]
+    with pytest.raises(FetchError, match="not a list of copies"):
+        Web().copies("https://example.com/", date(2026, 1, 1))
+
+
+def test_half_a_page_is_no_page(server):
+    server.answers += [(200, b"half", {"Content-Length": "8"})] * 2
+    with pytest.raises(FetchError, match="only a part"):
+        Web().live(server.address)
+
+
+def test_a_long_page_is_read_whole_and_a_huge_one_is_refused(server, monkeypatch):
+    server.answers += [(200, b"x" * 900_000, {}), (200, b"x" * 900_000, {}), (200, gzip.compress(b"x" * 900_000), {})]
+    assert len(Web().live(server.address)[0]) == 900_000
+    monkeypatch.setattr(web, "_MAX_BYTES", 800_000)
+    for _ in range(2):
+        with pytest.raises(Refused, match="more than 15 MB"):
+            Web().live(server.address)
+
+
+@pytest.mark.parametrize("given, plain", [
+    ("https://example.com/köln?q=ä b", "https://example.com/k%C3%B6ln?q=%C3%A4%20b"),
+    ("HTTPS://bücher.example/a%20b", "https://xn--bcher-kva.example/a%20b"),
+    ("http://[::1]:8000", "http://[::1]:8000/"),
+])
+def test_addresses_in_other_letters(given, plain):
+    assert plain_address(given) == plain
+
+
+@pytest.mark.parametrize("address", ["https://", "http://example.com:port/", "http://[::1/", "https://a b.com/"])
+def test_addresses_that_are_none(address):
+    with pytest.raises(FetchError, match="not a valid address"):
+        Web().live(address)

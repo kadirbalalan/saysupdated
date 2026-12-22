@@ -71,10 +71,17 @@ def _to_date(m: re.Match) -> tuple[date, bool] | None:
     return None
 
 
-def claims(tree: LexborHTMLParser, lines: list[str]) -> list[Claim]:
-    """Every place where the page says when it was updated, the most visible one first. `lines` is the visible text."""
-    found = [_on_page(lines), _json_ld(tree), _meta(tree)]
-    return [c for c in found if c]
+def claims(tree: LexborHTMLParser, lines: list[str], boxed: list[str] | None = None) -> list[Claim]:
+    """Every place where the page says when it was updated, the most visible one first. `lines` holds what is in
+    plain sight, `boxed` also what is hidden or in a box."""
+    data = [c for c in (_json_ld(tree), _meta(tree)) if c]
+    seen = _on_page(lines)
+    if not seen:
+        # A date in a box may belong to a teaser for another article. Believe it only if the page's own data agrees.
+        found = _on_page(boxed or [])
+        if found and any(abs((found.day - c.day).days) <= 1 for c in data):
+            seen = found
+    return ([seen] if seen else []) + data
 
 
 def _on_page(lines: list[str]) -> Claim | None:
@@ -113,7 +120,7 @@ def _loads(text: str) -> object:
     text = re.sub(r"^\s*(?:<!--|//<!\[CDATA\[)|(?:-->|//\]\]>)\s*$", "", text)
     try:
         return json.loads(text, strict=False)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 

@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from saysupdated.check import check_url
+from saysupdated.check import check_files, check_url
 from saysupdated.compare import CHANGED, SAME, SMALL
 from saysupdated.web import Copy, FetchError, Refused
 
@@ -38,7 +38,10 @@ class Archive:
 
     def copy(self, copy):
         self.opened.append(copy.day.isoformat())
-        return self.pages[copy.day.isoformat()]
+        found = self.pages[copy.day.isoformat()]
+        if isinstance(found, Exception):
+            raise found
+        return found, copy
 
 
 def check(live, pages, since=None, **more):
@@ -141,3 +144,75 @@ def test_few_copies_are_opened():
     archive = Archive(page("2026-12-01"), pages | {"2026-12-05": page("2026-12-01")})
     assert check_url(URL, archive, None, TODAY).verdict == SAME
     assert len(archive.opened) == 3
+
+
+@pytest.mark.parametrize("pages", [
+    {"2026-11-12": page("2026-03-01", OTHER)},
+    {"2026-11-12": page("2026-03-01", OTHER), "2026-10-01": WALL},
+    {"2026-11-12": page("2026-03-01", OTHER), "2026-10-20": page("2026-03-01", OTHER)},
+])
+def test_no_bare_verdict_if_an_earlier_edit_cannot_be_ruled_out(pages):
+    r = check(page("2026-11-15", OTHER), pages)
+    assert r.verdict == SAME and "could not be ruled out" in r.notes[-1]
+
+
+@pytest.mark.parametrize("pages", [
+    {"2026-10-20": page("2026-03-01")},
+    {"2026-10-01": WALL, "2026-09-01": page("2026-03-01")},
+    {"2026-10-01": Refused("HTTP 404"), "2026-09-01": page("2026-03-01")},
+])
+def test_the_earlier_edit_is_found_in_another_copy(pages):
+    r = check(page("2026-11-15", OTHER), {"2026-11-12": page("2026-03-01", OTHER), **pages})
+    assert r.earlier_difference.verdict == CHANGED and not r.notes
+
+
+def test_an_older_copy_that_is_thirty_days_apart_is_preferred():
+    days = ("2026-10-11", "2026-10-12", "2026-10-13", "2026-11-11")
+    assert check(page("2026-11-15"), {d: page("2026-03-01") for d in days}).earlier.copy.day == date(2026, 10, 12)
+
+
+def test_after_a_small_edit_an_older_copy_is_opened_too():
+    pages = {"2026-10-01": page("2026-03-01", OTHER), "2026-11-12": page("2026-03-01")}
+    r = check(page("2026-11-15", BODY + " One sentence more."), pages)
+    assert r.verdict == SMALL and r.earlier_difference.verdict == CHANGED
+
+
+def test_a_copy_that_is_listed_and_missing():
+    r = check(page("2026-12-01"), {"2026-10-20": page("2026-03-01"), "2026-11-20": Refused("HTTP 404")})
+    assert r.verdict == SAME and r.before.copy.day == date(2026, 10, 20)
+
+
+def test_a_long_consent_form_is_not_a_rewrite():
+    wall = page("2026-03-01", OTHER, title="Before you read our guide")
+    assert check(page("2026-12-01"), {"2026-10-20": page("2026-03-01"), "2026-11-20": wall}).verdict == SAME
+    assert "consent form" in check(page("2026-12-01"), {"2026-11-20": wall}).cannot_tell
+
+
+def test_a_page_that_is_mostly_a_cookie_wall_has_too_few_words():
+    assert "words" in check_files_words(100) and not check_files_words(130)
+
+
+def check_files_words(n):
+    html = f"<h1>A guide</h1><p>{' '.join(['word'] * (n - 2))}</p>"
+    return check_files(html, html).cannot_tell
+
+
+def test_the_last_copy_with_the_older_date_among_many():
+    late = {f"2026-12-{d:02}": page("2026-03-01") for d in range(2, 20)}
+    r = check(page("2026-12-01"), {"2026-10-01": page("2026-03-01"), **late, "2026-12-20": page("2026-12-01")})
+    assert r.before.copy.day == date(2026, 12, 19)
+
+
+def test_a_date_that_moves_by_itself_on_a_site_that_refuses():
+    r = check(Refused("HTTP 403"), {"2026-12-15": page("2026-12-15"), "2026-12-18": page("2026-12-18")})
+    assert any("move by itself" in n for n in r.notes)
+
+
+def test_a_date_in_the_future_and_whose_it_is():
+    pages = {"2026-11-20": page("2026-03-01")}
+    assert "the date you gave, 2030-01-01," in check(page("2026-12-01"), pages, since=date(2030, 1, 1)).notes[0]
+    assert "the date on the page, 2030-01-01," in check(page("2030-01-01"), pages).notes[0]
+
+
+def test_a_page_without_a_bottom():
+    assert "nested" in check_files("<div>" * 5000 + BODY, BODY).cannot_tell

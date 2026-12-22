@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import textwrap
 from datetime import date
@@ -11,14 +12,28 @@ from pathlib import Path
 
 from . import __version__
 from .check import Report, Version, check_files, check_url
-from .compare import CHANGED, SAME, SMALL, Difference
+from .compare import CHANGED, PERHAPS, SAME, SMALL, Difference, Pair
 from .web import Web, decode
 
 WIDTH = 100
 SHOWN = 5
+# A page must not be able to steer the terminal it is shown in.
+_CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        _progress("")
+        print("stopped", file=sys.stderr)
+        return 130
+
+
+def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(
         prog="saysupdated", description="The page says it was updated. See what changed since the last archived copy "
         "that still showed the older date.", epilog="exit code: 0 compared, 3 can't tell")
@@ -37,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.url:
         url = args.url if "://" in args.url else f"https://{args.url}"
-        if not url.startswith(("http://", "https://")):
+        if not url.lower().startswith(("http://", "https://")):
             parser.error("the address has to start with http:// or https://")
         report = check_url(url, Web(say=_progress), args.since)
         _progress("")
@@ -48,8 +63,9 @@ def main(argv: list[str] | None = None) -> int:
             report = check_files(*(decode(p.read_bytes()) for p in paths))
         except OSError as error:
             parser.error(f"cannot read {error.filename}: {error.strerror}")
-    print(json.dumps(to_dict(report), indent=2, ensure_ascii=False) if args.json
-          else render(report, None if args.all else SHOWN))
+    text = (json.dumps(to_dict(report), indent=2, ensure_ascii=False) if args.json
+            else render(report, None if args.all else SHOWN))
+    print(_CONTROL.sub("", text))
     return 3 if report.cannot_tell else 0
 
 
@@ -96,11 +112,13 @@ def _describe(version: Version, now: bool = False) -> str:
 
 def _verdict(report: Report) -> list[str]:
     d = report.difference
-    if d.verdict == SAME:
-        head = "NO TEXT CHANGE FOUND"
-        detail = "The article says the same as in the older version."
-        if d.dates_only:
-            detail = "The article says the same as in the older version, apart from dates and years."
+    if d.verdict in (SAME, PERHAPS):
+        head = "NO TEXT CHANGE FOUND" if d.verdict == SAME else "PERHAPS CHANGED"
+        older = f"copy of {report.before.copy.day}" if report.before.copy else "older file"
+        detail = f"The {'article' if d.verdict == SAME else 'running text'} says the same as in the {older}"
+        detail += ", apart from dates and years." if d.dates_only else "."
+        if d.doubt:
+            detail += " But something that may belong to the article is different."
     else:
         head = {SMALL: "SMALL EDIT", CHANGED: "TEXT CHANGED"}[d.verdict]
         detail = f"{_percent(d.new_share)} of the words are new, {_percent(d.gone_share)} of the old ones are gone."
@@ -109,16 +127,23 @@ def _verdict(report: Report) -> list[str]:
 
 def _changes(d: Difference, limit: int | None) -> list[str]:
     out: list[str] = []
+    most, limit = limit, limit if d.verdict == CHANGED else None  # a small edit is printed in full
     out += _section("reworded", [("-", p.old, "+", p.new) for p in d.reworded], limit)
     out += _section("new", [("+", s) for s in d.new], limit)
     out += _section("gone", [("-", s) for s in d.gone], limit)
-    out += _section("only a date or year changed", [("-", p.old, "+", p.new) for p in d.dates_only], limit)
+    out += _section("only a date or year changed", _both(d.dates_only), limit)
     out += _section("links added", [("+", s) for s in d.links_new], limit)
     out += _section("links removed", [("-", s) for s in d.links_gone], limit)
-    if d.around:
-        out += ["", *_wrap(f"Outside the article (menus, boxes, teasers) {d.around} "
-                           f"{'piece' if d.around == 1 else 'pieces'} of text differ. They are not counted.")]
+    out += _section("not counted: may belong to the article", _both(d.doubt), limit)
+    out += _section("not counted: outside the article, or switched off", _both(d.around), most)
+    if d.moved:
+        which = "1 sentence stands" if d.moved == 1 else f"{d.moved} sentences stand"
+        out += ["", *_wrap(f"{which} in another place than before. That is not counted as a change.")]
     return out
+
+
+def _both(pairs: list[Pair]) -> list[tuple[str, ...]]:
+    return [(("-", p.old) if p.old else ()) + (("+", p.new) if p.new else ()) for p in pairs]
 
 
 def _section(title: str, items: list[tuple[str, ...]], limit: int | None) -> list[str]:
@@ -157,7 +182,8 @@ def to_dict(report: Report) -> dict:
             "reworded": [[p.old, p.new] for p in d.reworded], "new": d.new, "gone": d.gone,
             "dates_only": [[p.old, p.new] for p in d.dates_only],
             "links_new": d.links_new, "links_gone": d.links_gone,
-            "outside_the_article": d.around}
+            "perhaps_article": [[p.old, p.new] for p in d.doubt],
+            "outside_the_article": [[p.old, p.new] for p in d.around], "moved": d.moved}
 
     return {"saysupdated": __version__, "url": report.url or None, "verdict": report.verdict,
             "reason": report.cannot_tell or None, "now": side(report.now), "before": side(report.before),
