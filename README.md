@@ -78,15 +78,15 @@ The two links at the end lead to both versions, so you never have to take its wo
 ## How well it does
 
 Measured on 22 December 2026 on 39 blog posts that were drawn at random from the sitemaps of software companies, after the
-code was finished. (89 other pages were used while writing it. They look better, so they are not the ones quoted here.)
+code was finished. (89 other pages were used while writing it. Numbers from those would flatter it, so they are not quoted here.)
 
 - **It had an answer for 16 of the 39.** Of the other 23, 10 pages never say that they were updated, 7 had no copy from before
   their date, 2 had no copy at all, 2 belong to sites that the archive does not hand out, 1 had no text without JavaScript and
   1 copy was of another page.
 - **12 of the 16 verdicts were right.** All three times it said `NO TEXT CHANGE FOUND`, that was true.
-- **The 4 wrong ones all claimed too much change.** The article was the same, and what the tool listed was an author box, a
-  byline in a new layout, or a sign-up form without a name that gives it away. In 12 of the 16 reports there was at least one such
-  line. So read the list before you believe the headline.
+- **The 4 wrong ones all claimed too much change.** The article was the same. What the tool listed was an author box, a byline
+  in a new layout, sign-up forms and teasers below the text, and once a list of questions that the new page holds twice. In 12 of
+  the 16 reports at least one line came from around the article. So read the list before you believe the headline.
 - **It missed 3 small changes** in 2 of the 16 articles: a caption that differs by one space, and two list items of two words.
 
 The judge was a separate AI model that did not see the code, extracted both versions of each article in its own way and wrote
