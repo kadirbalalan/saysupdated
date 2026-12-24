@@ -86,9 +86,9 @@ The two links at the end lead to both versions, so you never have to take its wo
 
 ## How well it does
 
-Measured on 22 December 2026 on 127 blog posts, one from each of 127 companies, drawn at random from their sitemaps after the
-rules were finished. (About 250 other pages were used while writing it. Numbers from those would flatter it, so they are not
-quoted here.)
+Measured on 22 December 2026 on 127 blog posts and guides from 126 companies, drawn at random from their sitemaps after the
+rules were finished. Posts whose sitemap date was older than June 2025 were left out. (About 250 other pages were used while
+writing it. Numbers from those would flatter it, so they are not quoted here.)
 
 - **It had an answer for 50 of the 127.** Of the other 77, 31 never say that they were updated, 20 had no copy from before their
   date, 14 had no copy at all, 10 had no text without JavaScript, and 2 could not be read.
